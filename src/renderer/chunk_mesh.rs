@@ -46,6 +46,8 @@ fn block_color(block: BlockId) -> [f32; 4] {
         BlockId::Dirt => [0.48, 0.30, 0.16, 1.0],
         BlockId::Stone => [0.52, 0.54, 0.56, 1.0],
         BlockId::Sand => [0.82, 0.75, 0.48, 1.0],
+        BlockId::OakLog => [0.38, 0.22, 0.10, 1.0],
+        BlockId::OakLeaves => [0.16, 0.48, 0.12, 1.0],
         BlockId::Air | BlockId::Water => [1.0, 1.0, 1.0, 1.0],
     }
 }
