@@ -47,6 +47,11 @@ impl ChunkManager {
         self.chunks.remove(&position)
     }
 
+    /// Iterates over the positions of all currently loaded chunks.
+    pub fn chunk_positions(&self) -> impl Iterator<Item = ChunkPosition> + '_ {
+        self.chunks.keys().copied()
+    }
+
     pub fn chunk_count(&self) -> usize {
         self.chunks.len()
     }
@@ -97,6 +102,21 @@ mod tests {
         assert_eq!(manager.chunk_count(), 2);
         assert!(manager.get_chunk(first).is_some());
         assert!(manager.get_chunk(second).is_some());
+    }
+
+    #[test]
+    fn iterates_over_loaded_chunk_positions() {
+        let mut manager = ChunkManager::new();
+        let first = ChunkPosition::new(-1, 0, 2);
+        let second = ChunkPosition::new(3, 1, 0);
+        manager.create_chunk(first);
+        manager.create_chunk(second);
+
+        let positions: std::collections::HashSet<_> = manager.chunk_positions().collect();
+
+        assert_eq!(positions.len(), 2);
+        assert!(positions.contains(&first));
+        assert!(positions.contains(&second));
     }
 
     #[test]
