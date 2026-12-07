@@ -40,6 +40,7 @@ impl ChunkGenerator {
                 let world_x = world_origin_x + local_x as i64;
                 let world_z = world_origin_z + local_z as i64;
                 let surface_y = i64::from(self.terrain.height_at(world_x, world_z));
+                let biome = self.terrain.biome_at(world_x, world_z);
 
                 for local_y in 0..CHUNK_SIZE {
                     let world_y = world_origin_y + local_y as i64;
@@ -50,9 +51,9 @@ impl ChunkGenerator {
                             BlockId::Air
                         }
                     } else if world_y == surface_y {
-                        BlockId::Grass
+                        if biome == super::Biome::Desert { BlockId::Sand } else { BlockId::Grass }
                     } else if world_y >= surface_y - DIRT_DEPTH {
-                        BlockId::Dirt
+                        if biome == super::Biome::Desert { BlockId::Sand } else { BlockId::Dirt }
                     } else {
                         BlockId::Stone
                     };
@@ -97,7 +98,9 @@ impl ChunkGenerator {
 
                 let tree_x = cell_x * TREE_SPACING + ((hash >> 8) % TREE_SPACING as u64) as i64;
                 let tree_z = cell_z * TREE_SPACING + ((hash >> 16) % TREE_SPACING as u64) as i64;
-                if self.terrain.forest_density_at(tree_x, tree_z) < -0.12 {
+                if self.terrain.biome_at(tree_x, tree_z) != super::Biome::Forest
+                    || self.terrain.forest_density_at(tree_x, tree_z) < 0.0
+                {
                     continue;
                 }
 
@@ -199,10 +202,10 @@ mod tests {
             chunk.get_block(LocalBlockPosition::new(surface.x, surface.y - 4, surface.z)),
             Some(BlockId::Stone)
         );
-        assert_eq!(
+        assert!(matches!(
             chunk.get_block(LocalBlockPosition::new(surface.x, surface.y + 1, surface.z)),
             Some(BlockId::Air | BlockId::OakLog | BlockId::OakLeaves)
-        );
+        ));
     }
 
     #[test]
