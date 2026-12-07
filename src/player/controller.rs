@@ -47,7 +47,7 @@ pub(super) fn look_around(
     mut camera: Query<(&mut Transform, &mut PlayerCamera)>,
 ) {
     if cursor.grab_mode != CursorGrabMode::Locked {
-        mouse_motion.clear();
+        for _ in mouse_motion.read() {}
         return;
     }
 
