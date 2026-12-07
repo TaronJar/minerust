@@ -70,7 +70,7 @@ fn setup_scene(
         PointLight {
             intensity: 2_500_000.0,
             range: 180.0,
-            shadow_maps_enabled: true,
+            shadow_maps_enabled: false,
             ..PointLight::default()
         },
         Transform::from_xyz(25.0, 75.0, 25.0),
@@ -79,7 +79,7 @@ fn setup_scene(
     // Camera
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(58.0, 58.0, 68.0)
-            .looking_at(Vec3::new(8.0, 32.0, 8.0), Vec3::Y),
+        Transform::from_xyz(58.0, 110.0, 68.0)
+            .looking_at(Vec3::new(8.0, 62.0, 8.0), Vec3::Y),
     ));
 }
