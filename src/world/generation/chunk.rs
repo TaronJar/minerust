@@ -8,6 +8,9 @@ use super::TerrainGenerator;
 /// Number of dirt blocks directly below the grass surface.
 pub const DIRT_DEPTH: i64 = 3;
 
+/// Height of the water surface in world block coordinates.
+pub const SEA_LEVEL: i64 = 40;
+
 /// Builds block data for a chunk using the world's terrain height map.
 pub struct ChunkGenerator {
     terrain: TerrainGenerator,
@@ -41,7 +44,11 @@ impl ChunkGenerator {
                 for local_y in 0..CHUNK_SIZE {
                     let world_y = world_origin_y + local_y as i64;
                     let block = if world_y > surface_y {
-                        BlockId::Air
+                        if world_y <= SEA_LEVEL {
+                            BlockId::Water
+                        } else {
+                            BlockId::Air
+                        }
                     } else if world_y == surface_y {
                         BlockId::Grass
                     } else if world_y >= surface_y - DIRT_DEPTH {
@@ -120,6 +127,45 @@ mod tests {
             chunk.get_block(LocalBlockPosition::new(surface.x, surface.y + 1, surface.z)),
             Some(BlockId::Air)
         );
+    }
+
+    #[test]
+    fn low_terrain_is_filled_with_water_up_to_sea_level() {
+        let generator = ChunkGenerator::new(12345);
+        let mut water_found = false;
+
+        for chunk_z in -2..=2 {
+            for chunk_x in -2..=2 {
+                let chunk_position = ChunkPosition::new(chunk_x, 2, chunk_z);
+                let chunk = generator.generate_chunk(chunk_position);
+                let origin_x = i64::from(chunk_x) * CHUNK_SIZE as i64;
+                let origin_y = i64::from(chunk_position.y) * CHUNK_SIZE as i64;
+                let origin_z = i64::from(chunk_z) * CHUNK_SIZE as i64;
+
+                for z in 0..CHUNK_SIZE {
+                    for x in 0..CHUNK_SIZE {
+                        let surface = i64::from(generator.terrain.height_at(
+                            origin_x + x as i64,
+                            origin_z + z as i64,
+                        ));
+                        if surface >= SEA_LEVEL {
+                            continue;
+                        }
+
+                        let water_y = SEA_LEVEL - origin_y;
+                        if (0..CHUNK_SIZE as i64).contains(&water_y) {
+                            assert_eq!(
+                                chunk.get_block(LocalBlockPosition::new(x, water_y as usize, z)),
+                                Some(BlockId::Water)
+                            );
+                            water_found = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        assert!(water_found, "test area should contain low terrain below sea level");
     }
 
     #[test]
