@@ -330,6 +330,30 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_water_chunks_hide_their_shared_boundary_face() {
+        let left_position = ChunkPosition::new(0, 0, 0);
+        let right_position = ChunkPosition::new(1, 0, 0);
+        let mut chunks = ChunkManager::new();
+        add_block(
+            &mut chunks,
+            left_position,
+            LocalBlockPosition::new(CHUNK_SIZE - 1, 1, 1),
+            BlockId::Water,
+        );
+        add_block(
+            &mut chunks,
+            right_position,
+            LocalBlockPosition::new(0, 1, 1),
+            BlockId::Water,
+        );
+
+        let left = chunks.get_chunk(left_position).unwrap();
+        let mesh = WaterMesher::build(left, &chunks);
+
+        assert_eq!(mesh.face_count(), 5);
+    }
+
+    #[test]
     fn water_faces_against_opaque_blocks_are_hidden() {
         let position = ChunkPosition::default();
         let mut chunks = ChunkManager::new();
