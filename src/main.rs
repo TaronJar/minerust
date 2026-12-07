@@ -27,7 +27,7 @@ fn setup_scene() -> impl SceneList {
         // Lighting
         PointLight {
             shadow_maps_enabled: true,
-            ..default()
+            ..PointLight::default()
         }
         Transform::from_xyz(4.0, 8.0, 4.0)
 
