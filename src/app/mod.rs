@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::{player::PlayerPlugin, scene::ScenePlugin};
+use crate::{debug::DebugPlugin, player::PlayerPlugin, scene::ScenePlugin};
 
 pub fn run() {
     App::new()
@@ -12,6 +12,6 @@ struct MinERustPlugin;
 
 impl Plugin for MinERustPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((ScenePlugin, PlayerPlugin));
+        app.add_plugins((ScenePlugin, PlayerPlugin, DebugPlugin));
     }
 }
