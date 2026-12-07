@@ -1,23 +1,44 @@
 use bevy::prelude::*;
 
 use super::PlayerCamera;
+use crate::world::{
+    block::{get_definition, BlockId},
+    chunk::{ChunkManager, WorldBlockPosition},
+};
 
-const WALK_SPEED: f32 = 8.0;
-const SPRINT_SPEED: f32 = 13.0;
+const WALK_SPEED: f32 = 5.0;
+const SPRINT_SPEED: f32 = 8.0;
+const JUMP_SPEED: f32 = 8.5;
+const GRAVITY: f32 = 24.0;
+const TERMINAL_VELOCITY: f32 = 45.0;
+const PLAYER_RADIUS: f32 = 0.30;
+const PLAYER_HEIGHT: f32 = 1.80;
+const EYE_HEIGHT: f32 = 1.62;
+const MAX_COLLISION_STEP: f32 = 0.25;
 
-/// Moves the player horizontally relative to the camera's yaw.
-pub(super) fn move_player(
+/// Runtime physical state for the first-person player.
+#[derive(Component, Debug, Default)]
+pub struct PlayerPhysics {
+    pub velocity: Vec3,
+    pub grounded: bool,
+}
+
+/// Runs movement and block collision at a fixed timestep.
+pub(super) fn simulate_player(
     keyboard: Res<ButtonInput<KeyCode>>,
-    time: Res<Time>,
-    mut player: Query<(&mut Transform, &PlayerCamera)>,
+    time: Res<Time<Fixed>>,
+    chunks: Res<ChunkManager>,
+    mut player: Query<(&mut Transform, &PlayerCamera, &mut PlayerPhysics)>,
 ) {
-    let Ok((mut transform, camera)) = player.single_mut() else {
+    let Ok((mut transform, camera, mut physics)) = player.single_mut() else {
         return;
     };
 
-    let mut direction = Vec3::ZERO;
+    let delta_secs = time.delta_secs();
+
     let forward = Vec3::new(-camera.yaw.sin(), 0.0, -camera.yaw.cos());
     let right = Vec3::new(camera.yaw.cos(), 0.0, -camera.yaw.sin());
+    let mut direction = Vec3::ZERO;
 
     if keyboard.pressed(KeyCode::KeyW) {
         direction += forward;
@@ -32,15 +53,164 @@ pub(super) fn move_player(
         direction -= right;
     }
 
-    if direction == Vec3::ZERO {
-        return;
-    }
-
     let speed = if keyboard.pressed(KeyCode::ShiftLeft) {
         SPRINT_SPEED
     } else {
         WALK_SPEED
     };
+    let horizontal_velocity = if direction == Vec3::ZERO {
+        Vec3::ZERO
+    } else {
+        direction.normalize() * speed
+    };
 
-    transform.translation += direction.normalize() * speed * time.delta_secs();
+    physics.velocity.x = horizontal_velocity.x;
+    physics.velocity.z = horizontal_velocity.z;
+
+    if physics.grounded && keyboard.just_pressed(KeyCode::Space) {
+        physics.velocity.y = JUMP_SPEED;
+        physics.grounded = false;
+    }
+
+    physics.velocity.y = (physics.velocity.y - GRAVITY * delta_secs)
+        .max(-TERMINAL_VELOCITY);
+
+    move_axis(
+        &chunks,
+        &mut transform,
+        0,
+        physics.velocity.x * delta_secs,
+        &mut physics,
+    );
+    move_axis(
+        &chunks,
+        &mut transform,
+        2,
+        physics.velocity.z * delta_secs,
+        &mut physics,
+    );
+
+    physics.grounded = false;
+    move_axis(
+        &chunks,
+        &mut transform,
+        1,
+        physics.velocity.y * delta_secs,
+        &mut physics,
+    );
+}
+
+fn move_axis(
+    chunks: &ChunkManager,
+    transform: &mut Transform,
+    axis: usize,
+    distance: f32,
+    physics: &mut PlayerPhysics,
+) {
+    if distance == 0.0 {
+        return;
+    }
+
+    let steps = (distance.abs() / MAX_COLLISION_STEP).ceil().max(1.0) as u32;
+    let step = distance / steps as f32;
+
+    for _ in 0..steps {
+        let mut candidate = transform.translation;
+        match axis {
+            0 => candidate.x += step,
+            1 => candidate.y += step,
+            _ => candidate.z += step,
+        }
+
+        if collides_with_world(chunks, candidate) {
+            match axis {
+                0 => physics.velocity.x = 0.0,
+                1 => {
+                    physics.velocity.y = 0.0;
+                    if step < 0.0 {
+                        physics.grounded = true;
+                    }
+                }
+                _ => physics.velocity.z = 0.0,
+            }
+            break;
+        }
+
+        transform.translation = candidate;
+    }
+}
+
+fn collides_with_world(chunks: &ChunkManager, eye_position: Vec3) -> bool {
+    let feet = eye_position.y - EYE_HEIGHT;
+    let min_x = (eye_position.x - PLAYER_RADIUS).floor() as i32;
+    let max_x = (eye_position.x + PLAYER_RADIUS).ceil() as i32 - 1;
+    let min_y = feet.floor() as i32;
+    let max_y = (feet + PLAYER_HEIGHT).ceil() as i32 - 1;
+    let min_z = (eye_position.z - PLAYER_RADIUS).floor() as i32;
+    let max_z = (eye_position.z + PLAYER_RADIUS).ceil() as i32 - 1;
+
+    for y in min_y..=max_y {
+        for z in min_z..=max_z {
+            for x in min_x..=max_x {
+                let position = WorldBlockPosition::new(x, y, z);
+                if let Some(block) = chunks.get_block(position) {
+                    if block != BlockId::Air && get_definition(block).is_solid {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::chunk::{Chunk, ChunkPosition};
+
+    fn world_with_floor() -> ChunkManager {
+        let mut chunks = ChunkManager::new();
+        let mut chunk = Chunk::new(ChunkPosition::new(0, 0, 0));
+        for z in 0..16 {
+            for x in 0..16 {
+                chunk
+                    .set_block(
+                        crate::world::chunk::LocalBlockPosition::new(x, 0, z),
+                        BlockId::Stone,
+                    )
+                    .unwrap();
+            }
+        }
+        chunks.insert_chunk(chunk);
+        chunks
+    }
+
+    #[test]
+    fn player_aabb_detects_solid_floor() {
+        let chunks = world_with_floor();
+        assert!(collides_with_world(&chunks, Vec3::new(4.0, 1.5, 4.0)));
+    }
+
+    #[test]
+    fn player_aabb_does_not_collide_when_above_floor() {
+        let chunks = world_with_floor();
+        assert!(!collides_with_world(&chunks, Vec3::new(4.0, 2.0, 4.0)));
+    }
+
+    #[test]
+    fn water_does_not_block_player() {
+        let mut chunks = ChunkManager::new();
+        let mut chunk = Chunk::new(ChunkPosition::new(0, 0, 0));
+        chunk
+            .set_block(
+                crate::world::chunk::LocalBlockPosition::new(4, 1, 4),
+                BlockId::Water,
+            )
+            .unwrap();
+        chunks.insert_chunk(chunk);
+
+        assert!(!collides_with_world(&chunks, Vec3::new(4.0, 2.5, 4.0)));
+    }
 }
