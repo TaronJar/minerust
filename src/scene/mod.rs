@@ -235,13 +235,11 @@ fn update_chunk_streaming(
 
 /// Collects finished CPU generation jobs and schedules background mesh builds.
 fn collect_generated_chunks(
-    mut commands: Commands,
     settings: Res<ChunkStreamingSettings>,
     streaming_state: Res<ChunkStreamingState>,
     mut chunks: ResMut<ChunkManager>,
     mut pending: ResMut<PendingChunkTasks>,
     mut pending_meshes: ResMut<PendingChunkMeshTasks>,
-    rendered_chunks: Query<(Entity, &ChunkRenderTag)>,
 ) {
     let desired = &streaming_state.desired;
 
