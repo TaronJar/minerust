@@ -207,7 +207,7 @@ fn update_chunk_streaming(
     }
 }
 
-/// Collects finished CPU generation jobs and creates their render meshes on the main thread.
+/// Collects finished CPU generation jobs and schedules background mesh builds.
 fn collect_generated_chunks(
     mut commands: Commands,
     settings: Res<ChunkStreamingSettings>,
@@ -278,6 +278,10 @@ fn spawn_chunk_mesh_task(
     chunks: &ChunkManager,
     pending: &mut PendingChunkMeshTasks,
 ) {
+    if chunks.get_chunk(position).is_none() {
+        return;
+    }
+
     let snapshot = chunks.clone_neighborhood(position);
     let signature = neighborhood_signature(&snapshot, position);
 
