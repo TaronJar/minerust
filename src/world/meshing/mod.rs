@@ -88,6 +88,7 @@ impl ChunkMesher {
                         v_axis,
                         slice,
                         positive,
+                        target_render_type == BlockRenderType::Transparent,
                     );
                 }
             }
@@ -104,6 +105,7 @@ impl ChunkMesher {
         v_axis: usize,
         slice: usize,
         positive: bool,
+        subdivide_top_faces: bool,
     ) {
         let size = CHUNK_SIZE;
 
@@ -115,6 +117,15 @@ impl ChunkMesher {
                     u += 1;
                     continue;
                 };
+
+                if subdivide_top_faces && axis == 1 && positive {
+                    mask[index] = None;
+                    Self::append_rectangle(
+                        mesh, block, axis, u_axis, v_axis, slice, u, v, 1, 1, positive,
+                    );
+                    u += 1;
+                    continue;
+                }
 
                 let mut width = 1;
                 while u + width < size && mask[v * size + u + width] == Some(block) {
@@ -326,7 +337,14 @@ mod tests {
 
         let mesh = WaterMesher::build(chunk, &chunks);
 
-        assert_eq!(mesh.face_count(), 6);
+        // The top surface is split into one quad per block for smooth vertex animation.
+        assert_eq!(mesh.face_count(), 7);
+        let top_vertex_count = mesh
+            .normals
+            .iter()
+            .filter(|normal| normal[1] > 0.9)
+            .count();
+        assert_eq!(top_vertex_count, 8);
     }
 
     #[test]
