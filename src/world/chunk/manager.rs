@@ -7,7 +7,7 @@ use super::{
 };
 
 /// Owns the loaded chunks and provides access using world block coordinates.
-#[derive(Default)]
+#[derive(Default, Resource)]
 pub struct ChunkManager {
     chunks: HashMap<ChunkPosition, Chunk>,
 }
