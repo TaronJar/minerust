@@ -236,6 +236,7 @@ fn update_chunk_streaming(
 /// Collects finished CPU generation jobs and schedules background mesh builds.
 fn collect_generated_chunks(
     mut commands: Commands,
+    settings: Res<ChunkStreamingSettings>,
     streaming_state: Res<ChunkStreamingState>,
     mut chunks: ResMut<ChunkManager>,
     mut pending: ResMut<PendingChunkTasks>,
@@ -270,13 +271,8 @@ fn collect_generated_chunks(
         add_chunk_and_neighbors(&mut affected, position);
     }
 
-    if affected.is_empty() {
-        return;
-    }
-
     // Do not remove existing render entities here. Their replacement meshes
     // will be installed atomically when the corresponding worker task finishes.
-
     for position in affected {
         spawn_chunk_mesh_task(position, &chunks, &mut pending_meshes);
     }
