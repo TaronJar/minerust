@@ -47,7 +47,8 @@ impl ChunkManager {
         self.chunks.remove(&position)
     }
 
-    /// Creates an owned copy of a chunk and its six face-neighbors for background meshing.
+    /// Creates a snapshot of a chunk and its six face-neighbors for background meshing.
+    /// Chunk block storage is shared until a write requires copy-on-write.
     pub fn clone_neighborhood(&self, position: ChunkPosition) -> Self {
         let mut snapshot = Self::new();
         let neighbors = [
