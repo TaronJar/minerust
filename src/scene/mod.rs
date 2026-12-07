@@ -140,6 +140,11 @@ fn setup_scene(
     // Minecraft-like daytime sky: a clean blue background instead of
     // physically simulated atmospheric scattering.
     commands.insert_resource(ClearColor(Color::srgb(0.53, 0.78, 0.96)));
+    commands.insert_resource(GlobalAmbientLight {
+        color: Color::srgb(0.78, 0.86, 1.0),
+        brightness: 180.0,
+        ..GlobalAmbientLight::default()
+    });
 
     commands.spawn((
         DirectionalLight {
@@ -164,11 +169,6 @@ fn setup_scene(
         PlayerCamera::default(),
         PlayerPhysics::default(),
         PlayerPosition::new(Vec3::new(PLAYER_SPAWN_X, spawn_height, PLAYER_SPAWN_Z)),
-        AmbientLight {
-            color: Color::WHITE,
-            brightness: 300.0,
-            ..AmbientLight::default()
-        },
         Transform::from_xyz(PLAYER_SPAWN_X, spawn_height, PLAYER_SPAWN_Z),
     ));
 }
