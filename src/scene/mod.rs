@@ -1,10 +1,11 @@
 use bevy::prelude::*;
 
 use crate::{
+    player::PlayerCamera,
     renderer::build_world_mesh,
     world::{
         chunk::{ChunkManager, ChunkPosition},
-        generation::ChunkGenerator,
+        generation::{ChunkGenerator, TerrainGenerator},
         meshing::ChunkMesher,
     },
 };
@@ -25,6 +26,8 @@ fn setup_scene(
     const WORLD_SEED: i32 = 12345;
     const HORIZONTAL_CHUNK_RADIUS: i32 = 1;
     const VERTICAL_CHUNK_COUNT: i32 = 5;
+    const PLAYER_SPAWN_X: f32 = 8.0;
+    const PLAYER_SPAWN_Z: f32 = 8.0;
 
     let generator = ChunkGenerator::new(WORLD_SEED);
     let mut chunk_manager = ChunkManager::new();
@@ -76,15 +79,21 @@ fn setup_scene(
             .looking_at(Vec3::new(8.0, 40.0, 8.0), Vec3::Y),
     ));
 
-    // Camera
+    // Spawn the player just above the generated terrain surface.
+    let terrain = TerrainGenerator::new(WORLD_SEED);
+    let spawn_height = terrain.height_at(
+        PLAYER_SPAWN_X as i64,
+        PLAYER_SPAWN_Z as i64,
+    ) as f32 + 1.7;
+
     commands.spawn((
         Camera3d::default(),
+        PlayerCamera::default(),
         AmbientLight {
             color: Color::WHITE,
             brightness: 8.0,
             ..AmbientLight::default()
         },
-        Transform::from_xyz(70.0, 112.0, 82.0)
-            .looking_at(Vec3::new(8.0, 46.0, 8.0), Vec3::Y),
+        Transform::from_xyz(PLAYER_SPAWN_X, spawn_height, PLAYER_SPAWN_Z),
     ));
 }
