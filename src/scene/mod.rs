@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use bevy::{prelude::*, tasks::{futures_lite::future, AsyncComputeTaskPool, Task}};
 
 use crate::{
-    player::{PlayerCamera, PlayerPhysics},
+    player::{PlayerCamera, PlayerPhysics, PlayerPosition},
     renderer::build_chunk_mesh,
     world::{
         chunk::{ChunkManager, ChunkPosition, CHUNK_SIZE},
@@ -151,6 +151,7 @@ fn setup_scene(
         Camera3d::default(),
         PlayerCamera::default(),
         PlayerPhysics::default(),
+        PlayerPosition::new(Vec3::new(PLAYER_SPAWN_X, spawn_height, PLAYER_SPAWN_Z)),
         AmbientLight {
             color: Color::WHITE,
             brightness: 8.0,
