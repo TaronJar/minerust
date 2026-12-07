@@ -17,7 +17,8 @@ impl Plugin for PlayerPlugin {
                 controller::look_around,
                 movement::capture_jump_input,
                 movement::interpolate_player,
-            ),
+            )
+                .chain(),
         );
         app.init_resource::<movement::JumpInputBuffer>();
         app.insert_resource(Time::<Fixed>::from_hz(60.0));
