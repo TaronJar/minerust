@@ -8,7 +8,7 @@ use crate::{
     world::{
         chunk::{ChunkManager, ChunkPosition, CHUNK_SIZE},
         generation::{ChunkGenerator, TerrainGenerator},
-        meshing::ChunkMesher,
+        meshing::{ChunkMeshData, ChunkMesher},
     },
 };
 
@@ -34,13 +34,27 @@ struct ChunkRenderTag(ChunkPosition);
 #[derive(Resource, Default)]
 struct PendingChunkTasks(Vec<(ChunkPosition, Task<crate::world::chunk::Chunk>)>);
 
+#[derive(Resource, Default)]
+struct PendingChunkMeshTasks(
+    Vec<(ChunkPosition, [bool; 7], Task<ChunkMeshData>)>,
+);
+
 pub struct ScenePlugin;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PendingChunkTasks>()
+            .init_resource::<PendingChunkMeshTasks>()
             .add_systems(Startup, setup_scene)
-            .add_systems(Update, (update_chunk_streaming, collect_generated_chunks).chain());
+            .add_systems(
+                Update,
+                (
+                    update_chunk_streaming,
+                    collect_generated_chunks,
+                    collect_generated_meshes,
+                )
+                    .chain(),
+            );
     }
 }
 
@@ -130,11 +144,10 @@ fn setup_scene(
 /// Only chunks whose own neighborhood changed have their meshes rebuilt.
 fn update_chunk_streaming(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    material: Res<ChunkMaterial>,
     settings: Res<ChunkStreamingSettings>,
     mut chunks: ResMut<ChunkManager>,
     mut pending: ResMut<PendingChunkTasks>,
+    mut pending_meshes: ResMut<PendingChunkMeshTasks>,
     player: Query<&Transform, With<PlayerCamera>>,
     rendered_chunks: Query<(Entity, &ChunkRenderTag)>,
 ) {
@@ -188,33 +201,19 @@ fn update_chunk_streaming(
         }
     }
 
-    // Rebuild only meshes whose neighbor availability may have changed.
+    // Rebuild only meshes whose neighbor availability may have changed, off-thread.
     for position in affected {
-        let Some(chunk) = chunks.get_chunk(position) else {
-            continue;
-        };
-        let mesh_data = ChunkMesher::build(chunk, &chunks);
-        if mesh_data.is_empty() {
-            continue;
-        }
-
-        commands.spawn((
-            Mesh3d(meshes.add(build_chunk_mesh(&mesh_data))),
-            MeshMaterial3d(material.0.clone()),
-            Transform::from_translation(chunk_world_position(position)),
-            ChunkRenderTag(position),
-        ));
+        spawn_chunk_mesh_task(position, &chunks, &mut pending_meshes);
     }
 }
 
 /// Collects finished CPU generation jobs and creates their render meshes on the main thread.
 fn collect_generated_chunks(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    material: Res<ChunkMaterial>,
     settings: Res<ChunkStreamingSettings>,
     mut chunks: ResMut<ChunkManager>,
     mut pending: ResMut<PendingChunkTasks>,
+    mut pending_meshes: ResMut<PendingChunkMeshTasks>,
     player: Query<&Transform, With<PlayerCamera>>,
     rendered_chunks: Query<(Entity, &ChunkRenderTag)>,
 ) {
@@ -268,13 +267,119 @@ fn collect_generated_chunks(
     }
 
     for position in affected {
-        let Some(chunk) = chunks.get_chunk(position) else {
-            continue;
+        spawn_chunk_mesh_task(position, &chunks, &mut pending_meshes);
+    }
+}
+
+
+/// Captures an immutable chunk neighborhood and performs CPU meshing on a worker thread.
+fn spawn_chunk_mesh_task(
+    position: ChunkPosition,
+    chunks: &ChunkManager,
+    pending: &mut PendingChunkMeshTasks,
+) {
+    let snapshot = chunks.clone_neighborhood(position);
+    let signature = neighborhood_signature(&snapshot, position);
+
+    if pending
+        .0
+        .iter()
+        .any(|(pending_position, pending_signature, _)| {
+            *pending_position == position && *pending_signature == signature
+        })
+    {
+        return;
+    }
+
+    let task = AsyncComputeTaskPool::get().spawn(async move {
+        let Some(chunk) = snapshot.get_chunk(position) else {
+            return ChunkMeshData::default();
         };
-        let mesh_data = ChunkMesher::build(chunk, &chunks);
+        ChunkMesher::build(chunk, &snapshot)
+    });
+
+    pending.0.push((position, signature, task));
+}
+
+/// A result is valid only while the same seven-chunk neighborhood is still loaded.
+fn neighborhood_signature(chunks: &ChunkManager, position: ChunkPosition) -> [bool; 7] {
+    [
+        chunks.get_chunk(position).is_some(),
+        chunks
+            .get_chunk(ChunkPosition::new(position.x - 1, position.y, position.z))
+            .is_some(),
+        chunks
+            .get_chunk(ChunkPosition::new(position.x + 1, position.y, position.z))
+            .is_some(),
+        chunks
+            .get_chunk(ChunkPosition::new(position.x, position.y - 1, position.z))
+            .is_some(),
+        chunks
+            .get_chunk(ChunkPosition::new(position.x, position.y + 1, position.z))
+            .is_some(),
+        chunks
+            .get_chunk(ChunkPosition::new(position.x, position.y, position.z - 1))
+            .is_some(),
+        chunks
+            .get_chunk(ChunkPosition::new(position.x, position.y, position.z + 1))
+            .is_some(),
+    ]
+}
+
+/// Installs completed meshes on the main thread after rejecting stale neighborhood snapshots.
+fn collect_generated_meshes(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    material: Res<ChunkMaterial>,
+    chunks: Res<ChunkManager>,
+    settings: Res<ChunkStreamingSettings>,
+    mut pending: ResMut<PendingChunkMeshTasks>,
+    player: Query<&Transform, With<PlayerCamera>>,
+    rendered_chunks: Query<(Entity, &ChunkRenderTag)>,
+) {
+    let Ok(player_transform) = player.single() else {
+        return;
+    };
+
+    let center_x = (player_transform.translation.x.floor() as i32)
+        .div_euclid(CHUNK_SIZE as i32);
+    let center_z = (player_transform.translation.z.floor() as i32)
+        .div_euclid(CHUNK_SIZE as i32);
+    let desired = desired_chunk_positions(
+        center_x,
+        center_z,
+        settings.horizontal_radius,
+        settings.vertical_chunk_count,
+    );
+
+    let mut completed = Vec::new();
+    pending.0.retain_mut(|(position, signature, task)| {
+        if let Some(mesh_data) = future::block_on(future::poll_once(task)) {
+            completed.push((*position, *signature, mesh_data));
+            false
+        } else {
+            true
+        }
+    });
+
+    for (position, signature, mesh_data) in completed {
+        if !desired.contains(&position)
+            || neighborhood_signature(&chunks, position) != signature
+            || chunks.get_chunk(position).is_none()
+        {
+            continue;
+        }
+
+        for (entity, tag) in &rendered_chunks {
+            if tag.0 == position {
+                commands.entity(entity).despawn();
+            }
+        }
+
         if mesh_data.is_empty() {
             continue;
         }
+
         commands.spawn((
             Mesh3d(meshes.add(build_chunk_mesh(&mesh_data))),
             MeshMaterial3d(material.0.clone()),
