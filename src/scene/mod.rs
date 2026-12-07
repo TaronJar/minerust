@@ -633,7 +633,7 @@ fn animate_water_surfaces(
     let elapsed = time.elapsed_secs();
 
     for (mesh_3d, animation) in &water_surfaces {
-        let Some(mesh) = meshes.get_mut(&mesh_3d.0) else {
+        let Some(mut mesh) = meshes.get_mut(&mesh_3d.0) else {
             continue;
         };
         let Some(VertexAttributeValues::Float32x3(positions)) =
