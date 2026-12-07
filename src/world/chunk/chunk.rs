@@ -1,0 +1,124 @@
+use std::fmt;
+
+use crate::world::block::BlockId;
+
+use super::coordinates::{ChunkPosition, LocalBlockPosition};
+
+/// Chunk edge length, measured in blocks.
+pub const CHUNK_SIZE: usize = 16;
+
+/// Total number of blocks in one chunk.
+pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
+
+/// Stores block IDs for one 16 × 16 × 16 section of the world.
+pub struct Chunk {
+    position: ChunkPosition,
+    blocks: Box<[BlockId; CHUNK_VOLUME]>,
+}
+
+impl Chunk {
+    /// Creates an empty chunk. Every block initially contains air.
+    pub fn new(position: ChunkPosition) -> Self {
+        Self {
+            position,
+            blocks: Box::new([BlockId::Air; CHUNK_VOLUME]),
+        }
+    }
+
+    pub const fn position(&self) -> ChunkPosition {
+        self.position
+    }
+
+    /// Returns a block if the local position is inside this chunk.
+    pub fn get_block(&self, position: LocalBlockPosition) -> Option<BlockId> {
+        let index = Self::index(position)?;
+        Some(self.blocks[index])
+    }
+
+    /// Replaces a block and returns the previous block ID.
+    pub fn set_block(
+        &mut self,
+        position: LocalBlockPosition,
+        block: BlockId,
+    ) -> Result<BlockId, ChunkBoundsError> {
+        let index = Self::index(position).ok_or(ChunkBoundsError { position })?;
+        let previous = std::mem::replace(&mut self.blocks[index], block);
+        Ok(previous)
+    }
+
+    fn index(position: LocalBlockPosition) -> Option<usize> {
+        if position.x >= CHUNK_SIZE
+            || position.y >= CHUNK_SIZE
+            || position.z >= CHUNK_SIZE
+        {
+            return None;
+        }
+
+        Some(
+            position.x
+                + position.z * CHUNK_SIZE
+                + position.y * CHUNK_SIZE * CHUNK_SIZE,
+        )
+    }
+}
+
+/// Returned when a local block position is outside the chunk boundaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChunkBoundsError {
+    pub position: LocalBlockPosition,
+}
+
+impl fmt::Display for ChunkBoundsError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "block position ({}, {}, {}) is outside chunk bounds (0..{})",
+            self.position.x, self.position.y, self.position.z, CHUNK_SIZE
+        )
+    }
+}
+
+impl std::error::Error for ChunkBoundsError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_chunk_contains_only_air() {
+        let chunk = Chunk::new(ChunkPosition::new(2, 0, -1));
+
+        assert_eq!(chunk.position(), ChunkPosition::new(2, 0, -1));
+        assert_eq!(
+            chunk.get_block(LocalBlockPosition::new(0, 0, 0)),
+            Some(BlockId::Air)
+        );
+        assert_eq!(
+            chunk.get_block(LocalBlockPosition::new(15, 15, 15)),
+            Some(BlockId::Air)
+        );
+    }
+
+    #[test]
+    fn set_block_returns_previous_value_and_stores_new_value() {
+        let mut chunk = Chunk::new(ChunkPosition::default());
+        let position = LocalBlockPosition::new(3, 5, 7);
+
+        let previous = chunk.set_block(position, BlockId::Stone).unwrap();
+
+        assert_eq!(previous, BlockId::Air);
+        assert_eq!(chunk.get_block(position), Some(BlockId::Stone));
+    }
+
+    #[test]
+    fn block_positions_outside_chunk_are_rejected() {
+        let mut chunk = Chunk::new(ChunkPosition::default());
+        let outside = LocalBlockPosition::new(CHUNK_SIZE, 0, 0);
+
+        assert_eq!(chunk.get_block(outside), None);
+        assert_eq!(
+            chunk.set_block(outside, BlockId::Dirt),
+            Err(ChunkBoundsError { position: outside })
+        );
+    }
+}
