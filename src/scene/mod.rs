@@ -70,7 +70,7 @@ fn setup_scene(
         PointLight {
             intensity: 2_500_000.0,
             range: 180.0,
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
             ..PointLight::default()
         },
         Transform::from_xyz(25.0, 75.0, 25.0),
