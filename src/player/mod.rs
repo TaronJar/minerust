@@ -14,8 +14,9 @@ impl Plugin for PlayerPlugin {
             (
                 controller::capture_mouse,
                 controller::look_around,
-                movement::move_player,
             ),
         );
+        app.insert_resource(Time::<Fixed>::from_hz(60.0));
+        app.add_systems(FixedUpdate, movement::simulate_player);
     }
 }
