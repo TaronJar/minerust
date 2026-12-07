@@ -54,6 +54,9 @@ fn setup_scene(
         })
         .collect();
 
+    // Keep the generated blocks available to player collision queries.
+    commands.insert_resource(chunk_manager);
+
     let world_mesh = build_world_mesh(&chunk_meshes);
     let mesh_handle = meshes.add(world_mesh);
     let material_handle = materials.add(StandardMaterial {
