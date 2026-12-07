@@ -3,7 +3,7 @@ use crate::world::{
     chunk::{Chunk, ChunkPosition, CHUNK_SIZE, CHUNK_VOLUME},
 };
 
-use super::TerrainGenerator;
+use super::{Biome, TerrainGenerator};
 
 /// Number of dirt blocks directly below the grass surface.
 pub const DIRT_DEPTH: i64 = 3;
@@ -52,15 +52,15 @@ impl ChunkGenerator {
                         }
                     } else if world_y == surface_y {
                         match biome {
-                            super::Biome::Desert => BlockId::Sand,
-                            super::Biome::Mountains => BlockId::Stone,
-                            super::Biome::Plains | super::Biome::Forest => BlockId::Grass,
+                            Biome::Desert => BlockId::Sand,
+                            Biome::Mountains => BlockId::Stone,
+                            Biome::Plains | Biome::Forest => BlockId::Grass,
                         }
                     } else if world_y >= surface_y - DIRT_DEPTH {
                         match biome {
-                            super::Biome::Desert => BlockId::Sand,
-                            super::Biome::Mountains => BlockId::Stone,
-                            super::Biome::Plains | super::Biome::Forest => BlockId::Dirt,
+                            Biome::Desert => BlockId::Sand,
+                            Biome::Mountains => BlockId::Stone,
+                            Biome::Plains | Biome::Forest => BlockId::Dirt,
                         }
                     } else {
                         BlockId::Stone
@@ -106,7 +106,7 @@ impl ChunkGenerator {
 
                 let tree_x = cell_x * TREE_SPACING + ((hash >> 8) % TREE_SPACING as u64) as i64;
                 let tree_z = cell_z * TREE_SPACING + ((hash >> 16) % TREE_SPACING as u64) as i64;
-                if self.terrain.biome_at(tree_x, tree_z) != super::Biome::Forest
+                if self.terrain.biome_at(tree_x, tree_z) != Biome::Forest
                     || self.terrain.forest_density_at(tree_x, tree_z) < 0.0
                 {
                     continue;
@@ -198,11 +198,11 @@ mod tests {
             find_surface_in_chunk(&generator, ChunkPosition::new(0, 2, 0));
 
         let surface_block = match generator.terrain.biome_at(
-            i64::from(surface.x), i64::from(surface.z)
+            surface.x as i64, surface.z as i64
         ) {
-            super::Biome::Desert => BlockId::Sand,
-            super::Biome::Mountains => BlockId::Stone,
-            super::Biome::Plains | super::Biome::Forest => BlockId::Grass,
+            Biome::Desert => BlockId::Sand,
+            Biome::Mountains => BlockId::Stone,
+            Biome::Plains | Biome::Forest => BlockId::Grass,
         };
         let subsurface_block = match surface_block {
             BlockId::Sand => BlockId::Sand,
@@ -329,9 +329,9 @@ mod tests {
                     assert_eq!(
                         chunk.get_block(LocalBlockPosition::new(x, local_y as usize, z)),
                         Some(match generator.terrain.biome_at(origin_x + x as i64, origin_z + z as i64) {
-                            super::Biome::Desert => BlockId::Sand,
-                            super::Biome::Mountains => BlockId::Stone,
-                            super::Biome::Plains | super::Biome::Forest => BlockId::Grass,
+                            Biome::Desert => BlockId::Sand,
+                            Biome::Mountains => BlockId::Stone,
+                            Biome::Plains | Biome::Forest => BlockId::Grass,
                         })
                     );
                 }
