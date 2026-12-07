@@ -125,6 +125,42 @@ mod tests {
     }
 
     #[test]
+    fn bulk_construction_preserves_block_layout() {
+        let position = ChunkPosition::new(-2, 1, 3);
+        let mut blocks = [BlockId::Air; CHUNK_VOLUME];
+        let mut expected = Chunk::new(position);
+
+        for y in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                for x in 0..CHUNK_SIZE {
+                    let local = LocalBlockPosition::new(x, y, z);
+                    let block = match (x + y + z) % 4 {
+                        0 => BlockId::Grass,
+                        1 => BlockId::Dirt,
+                        2 => BlockId::Stone,
+                        _ => BlockId::Sand,
+                    };
+                    let index = x + z * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE;
+                    blocks[index] = block;
+                    expected.set_block(local, block).unwrap();
+                }
+            }
+        }
+
+        let actual = Chunk::from_blocks(position, blocks);
+        assert_eq!(actual.position(), expected.position());
+
+        for y in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                for x in 0..CHUNK_SIZE {
+                    let local = LocalBlockPosition::new(x, y, z);
+                    assert_eq!(actual.get_block(local), expected.get_block(local));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn new_chunk_contains_only_air() {
         let chunk = Chunk::new(ChunkPosition::new(2, 0, -1));
 
