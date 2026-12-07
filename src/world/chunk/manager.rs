@@ -47,6 +47,28 @@ impl ChunkManager {
         self.chunks.remove(&position)
     }
 
+    /// Creates an owned copy of a chunk and its six face-neighbors for background meshing.
+    pub fn clone_neighborhood(&self, position: ChunkPosition) -> Self {
+        let mut snapshot = Self::new();
+        let neighbors = [
+            position,
+            ChunkPosition::new(position.x - 1, position.y, position.z),
+            ChunkPosition::new(position.x + 1, position.y, position.z),
+            ChunkPosition::new(position.x, position.y - 1, position.z),
+            ChunkPosition::new(position.x, position.y + 1, position.z),
+            ChunkPosition::new(position.x, position.y, position.z - 1),
+            ChunkPosition::new(position.x, position.y, position.z + 1),
+        ];
+
+        for neighbor in neighbors {
+            if let Some(chunk) = self.chunks.get(&neighbor) {
+                snapshot.chunks.insert(neighbor, chunk.clone());
+            }
+        }
+
+        snapshot
+    }
+
     /// Iterates over the positions of all currently loaded chunks.
     pub fn chunk_positions(&self) -> impl Iterator<Item = ChunkPosition> + '_ {
         self.chunks.keys().copied()
