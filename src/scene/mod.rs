@@ -76,8 +76,6 @@ struct ChunkStreamingState {
     desired: HashSet<ChunkPosition>,
 }
 
-#[derive(Resource)]
-struct DistantTerrainState {
 #[derive(Resource, Default)]
 struct PendingChunkTasks {
     active: Vec<(ChunkPosition, Task<crate::world::chunk::Chunk>)>,
