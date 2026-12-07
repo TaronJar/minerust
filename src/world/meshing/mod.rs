@@ -30,16 +30,18 @@ pub struct ChunkMesher;
 
 impl ChunkMesher {
     pub fn build(chunk: &Chunk, chunks: &ChunkManager) -> ChunkMeshData {
-        let mut mesh = ChunkMeshData::default();
-        let chunk_position = chunk.position();
-        let size = CHUNK_SIZE;
+        Self::build_for_render_type(chunk, chunks, BlockRenderType::Opaque)
+    }
 
-        // Reuse one mask for every slice and face direction instead of
-        // allocating a fresh buffer up to 192 times per chunk.
+    fn build_for_render_type(
+        chunk: &Chunk,
+        chunks: &ChunkManager,
+        target_render_type: BlockRenderType,
+    ) -> ChunkMeshData {
+        let mut mesh = ChunkMeshData::default();
+        let size = CHUNK_SIZE;
         let mut mask = vec![None; size * size];
 
-        // Each axis has two face directions. Equal adjacent entries are merged
-        // into one rectangle.
         for axis in AXES {
             let u_axis = (axis + 1) % 3;
             let v_axis = (axis + 2) % 3;
@@ -59,7 +61,7 @@ impl ChunkMesher {
                                 LocalBlockPosition::new(local[0], local[1], local[2]);
                             let block = chunk.get_block_unchecked(local_position);
 
-                            if get_definition(block).render_type != BlockRenderType::Opaque {
+                            if get_definition(block).render_type != target_render_type {
                                 continue;
                             }
 
@@ -69,6 +71,7 @@ impl ChunkMesher {
                                 local_position,
                                 axis,
                                 positive,
+                                target_render_type == BlockRenderType::Transparent,
                             ) {
                                 continue;
                             }
@@ -199,6 +202,7 @@ impl ChunkMesher {
         local: LocalBlockPosition,
         axis: usize,
         positive: bool,
+        transparent_mesh: bool,
     ) -> bool {
         let coordinate = match axis {
             0 => local.x,
@@ -223,7 +227,12 @@ impl ChunkMesher {
                 neighbor[1],
                 neighbor[2],
             ));
-            return get_definition(neighbor_block).render_type == BlockRenderType::Opaque;
+            let neighbor_type = get_definition(neighbor_block).render_type;
+            return if transparent_mesh {
+                neighbor_type != BlockRenderType::None
+            } else {
+                neighbor_type == BlockRenderType::Opaque
+            };
         }
 
         let mut neighbor_chunk = chunk.position();
@@ -254,8 +263,23 @@ impl ChunkMesher {
                 ),
             )
             .is_some_and(|block| {
-                get_definition(block).render_type == BlockRenderType::Opaque
+                let neighbor_type = get_definition(block).render_type;
+                if transparent_mesh {
+                    neighbor_type != BlockRenderType::None
+                } else {
+                    neighbor_type == BlockRenderType::Opaque
+                }
             })
+    }
+}
+
+
+/// Greedy mesher for transparent water geometry.
+pub struct WaterMesher;
+
+impl WaterMesher {
+    pub fn build(chunk: &Chunk, chunks: &ChunkManager) -> ChunkMeshData {
+        ChunkMesher::build_for_render_type(chunk, chunks, BlockRenderType::Transparent)
     }
 }
 
@@ -277,6 +301,45 @@ mod tests {
             .unwrap()
             .set_block(local, block)
             .unwrap();
+    }
+
+    #[test]
+    fn isolated_water_block_produces_six_faces() {
+        let position = ChunkPosition::default();
+        let mut chunks = ChunkManager::new();
+        add_block(&mut chunks, position, LocalBlockPosition::new(1, 1, 1), BlockId::Water);
+        let chunk = chunks.get_chunk(position).unwrap();
+
+        let mesh = WaterMesher::build(chunk, &chunks);
+
+        assert_eq!(mesh.face_count(), 6);
+        assert!(mesh.face_block_ids.iter().all(|id| *id == BlockId::Water));
+    }
+
+    #[test]
+    fn adjacent_water_blocks_hide_their_shared_face() {
+        let position = ChunkPosition::default();
+        let mut chunks = ChunkManager::new();
+        add_block(&mut chunks, position, LocalBlockPosition::new(1, 1, 1), BlockId::Water);
+        add_block(&mut chunks, position, LocalBlockPosition::new(2, 1, 1), BlockId::Water);
+        let chunk = chunks.get_chunk(position).unwrap();
+
+        let mesh = WaterMesher::build(chunk, &chunks);
+
+        assert_eq!(mesh.face_count(), 6);
+    }
+
+    #[test]
+    fn water_faces_against_opaque_blocks_are_hidden() {
+        let position = ChunkPosition::default();
+        let mut chunks = ChunkManager::new();
+        add_block(&mut chunks, position, LocalBlockPosition::new(1, 1, 1), BlockId::Water);
+        add_block(&mut chunks, position, LocalBlockPosition::new(2, 1, 1), BlockId::Stone);
+        let chunk = chunks.get_chunk(position).unwrap();
+
+        let mesh = WaterMesher::build(chunk, &chunks);
+
+        assert_eq!(mesh.face_count(), 5);
     }
 
     #[test]
