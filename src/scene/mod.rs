@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use bevy::prelude::*;
 
 use crate::{
@@ -10,11 +12,31 @@ use crate::{
     },
 };
 
+const WORLD_SEED: i32 = 12345;
+const HORIZONTAL_CHUNK_RADIUS: i32 = 1;
+const VERTICAL_CHUNK_COUNT: i32 = 5;
+const PLAYER_SPAWN_X: f32 = 8.0;
+const PLAYER_SPAWN_Z: f32 = 8.0;
+
+#[derive(Resource, Clone, Copy)]
+struct ChunkStreamingSettings {
+    world_seed: i32,
+    horizontal_radius: i32,
+    vertical_chunk_count: i32,
+}
+
+#[derive(Resource)]
+struct ChunkMaterial(Handle<StandardMaterial>);
+
+#[derive(Component)]
+struct ChunkRenderTag(ChunkPosition);
+
 pub struct ScenePlugin;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_scene);
+        app.add_systems(Startup, setup_scene)
+            .add_systems(Update, update_chunk_streaming);
     }
 }
 
@@ -23,40 +45,25 @@ fn setup_scene(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    const WORLD_SEED: i32 = 12345;
-    const HORIZONTAL_CHUNK_RADIUS: i32 = 1;
-    const VERTICAL_CHUNK_COUNT: i32 = 5;
-    const PLAYER_SPAWN_X: f32 = 8.0;
-    const PLAYER_SPAWN_Z: f32 = 8.0;
+    let settings = ChunkStreamingSettings {
+        world_seed: WORLD_SEED,
+        horizontal_radius: HORIZONTAL_CHUNK_RADIUS,
+        vertical_chunk_count: VERTICAL_CHUNK_COUNT,
+    };
 
-    let generator = ChunkGenerator::new(WORLD_SEED);
+    let generator = ChunkGenerator::new(settings.world_seed);
     let mut chunk_manager = ChunkManager::new();
-    let mut chunk_positions = Vec::new();
+    let initial_positions = desired_chunk_positions(
+        0,
+        0,
+        settings.horizontal_radius,
+        settings.vertical_chunk_count,
+    );
 
-    // Generate a small 3x3 column of chunks, five chunks high.
-    // Insert every chunk before meshing so shared boundary faces are culled.
-    for chunk_y in 0..VERTICAL_CHUNK_COUNT {
-        for chunk_z in -HORIZONTAL_CHUNK_RADIUS..=HORIZONTAL_CHUNK_RADIUS {
-            for chunk_x in -HORIZONTAL_CHUNK_RADIUS..=HORIZONTAL_CHUNK_RADIUS {
-                let position = ChunkPosition::new(chunk_x, chunk_y, chunk_z);
-                let chunk = generator.generate_chunk(position);
-                chunk_manager.insert_chunk(chunk);
-                chunk_positions.push(position);
-            }
-        }
+    // Generate the initial area before meshing so shared boundary faces are culled.
+    for position in &initial_positions {
+        chunk_manager.insert_chunk(generator.generate_chunk(*position));
     }
-
-    let chunk_meshes: Vec<_> = chunk_positions
-        .iter()
-        .filter_map(|position| {
-            let chunk = chunk_manager.get_chunk(*position)?;
-            let mesh_data = ChunkMesher::build(chunk, &chunk_manager);
-            (!mesh_data.is_empty()).then_some((*position, mesh_data))
-        })
-        .collect();
-
-    // Keep generated blocks available to player collision queries.
-    commands.insert_resource(chunk_manager);
 
     let material_handle = materials.add(StandardMaterial {
         base_color: Color::WHITE,
@@ -64,24 +71,28 @@ fn setup_scene(
         ..StandardMaterial::default()
     });
 
-    // Each chunk gets its own mesh entity and local-space geometry.
-    // This is the foundation for per-chunk updates, culling, and streaming.
-    for (position, mesh_data) in chunk_meshes {
-        let mesh_handle = meshes.add(build_chunk_mesh(&mesh_data));
-        let world_position = Vec3::new(
-            position.x as f32 * CHUNK_SIZE as f32,
-            position.y as f32 * CHUNK_SIZE as f32,
-            position.z as f32 * CHUNK_SIZE as f32,
-        );
+    for position in initial_positions {
+        let Some(chunk) = chunk_manager.get_chunk(position) else {
+            continue;
+        };
+        let mesh_data = ChunkMesher::build(chunk, &chunk_manager);
+        if mesh_data.is_empty() {
+            continue;
+        }
 
+        let world_position = chunk_world_position(position);
         commands.spawn((
-            Mesh3d(mesh_handle),
+            Mesh3d(meshes.add(build_chunk_mesh(&mesh_data))),
             MeshMaterial3d(material_handle.clone()),
             Transform::from_translation(world_position),
+            ChunkRenderTag(position),
         ));
     }
 
-    // Broad sunlight gives every terrain face consistent directional lighting.
+    commands.insert_resource(chunk_manager);
+    commands.insert_resource(settings);
+    commands.insert_resource(ChunkMaterial(material_handle));
+
     commands.spawn((
         DirectionalLight {
             illuminance: 5_000.0,
@@ -92,7 +103,6 @@ fn setup_scene(
             .looking_at(Vec3::new(8.0, 40.0, 8.0), Vec3::Y),
     ));
 
-    // Spawn the player just above the generated terrain surface.
     let terrain = TerrainGenerator::new(WORLD_SEED);
     let spawn_height = terrain.height_at(
         PLAYER_SPAWN_X as i64,
@@ -110,4 +120,163 @@ fn setup_scene(
         },
         Transform::from_xyz(PLAYER_SPAWN_X, spawn_height, PLAYER_SPAWN_Z),
     ));
+}
+
+/// Loads the desired area around the player and unloads chunks outside it.
+/// Only chunks whose own neighborhood changed have their meshes rebuilt.
+fn update_chunk_streaming(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    material: Res<ChunkMaterial>,
+    settings: Res<ChunkStreamingSettings>,
+    mut chunks: ResMut<ChunkManager>,
+    player: Query<&Transform, With<PlayerCamera>>,
+    rendered_chunks: Query<(Entity, &ChunkRenderTag)>,
+) {
+    let Ok(player_transform) = player.single() else {
+        return;
+    };
+
+    let chunk_size = CHUNK_SIZE as f32;
+    let center_x = (player_transform.translation.x.floor() as i32)
+        .div_euclid(CHUNK_SIZE as i32);
+    let center_z = (player_transform.translation.z.floor() as i32)
+        .div_euclid(CHUNK_SIZE as i32);
+
+    let desired = desired_chunk_positions(
+        center_x,
+        center_z,
+        settings.horizontal_radius,
+        settings.vertical_chunk_count,
+    );
+    let loaded: HashSet<_> = chunks.chunk_positions().collect();
+
+    let to_unload: Vec<_> = loaded.difference(&desired).copied().collect();
+    let to_load: Vec<_> = desired.difference(&loaded).copied().collect();
+
+    if to_unload.is_empty() && to_load.is_empty() {
+        return;
+    }
+
+    let generator = ChunkGenerator::new(settings.world_seed);
+    let mut affected = HashSet::new();
+
+    for position in to_unload {
+        chunks.remove_chunk(position);
+        add_chunk_and_neighbors(&mut affected, position);
+    }
+
+    for position in to_load {
+        chunks.insert_chunk(generator.generate_chunk(position));
+        add_chunk_and_neighbors(&mut affected, position);
+    }
+
+    // Remove old render entities for changed chunks and their six neighbors.
+    for (entity, render_tag) in &rendered_chunks {
+        if affected.contains(&render_tag.0) {
+            commands.entity(entity).despawn();
+        }
+    }
+
+    // Rebuild only meshes whose neighbor availability may have changed.
+    for position in affected {
+        let Some(chunk) = chunks.get_chunk(position) else {
+            continue;
+        };
+        let mesh_data = ChunkMesher::build(chunk, &chunks);
+        if mesh_data.is_empty() {
+            continue;
+        }
+
+        commands.spawn((
+            Mesh3d(meshes.add(build_chunk_mesh(&mesh_data))),
+            MeshMaterial3d(material.0.clone()),
+            Transform::from_translation(chunk_world_position(position)),
+            ChunkRenderTag(position),
+        ));
+    }
+
+    let _ = chunk_size;
+}
+
+fn desired_chunk_positions(
+    center_x: i32,
+    center_z: i32,
+    horizontal_radius: i32,
+    vertical_chunk_count: i32,
+) -> HashSet<ChunkPosition> {
+    let mut positions = HashSet::new();
+
+    for chunk_y in 0..vertical_chunk_count {
+        for chunk_z in (center_z - horizontal_radius)..=(center_z + horizontal_radius) {
+            for chunk_x in (center_x - horizontal_radius)..=(center_x + horizontal_radius) {
+                positions.insert(ChunkPosition::new(chunk_x, chunk_y, chunk_z));
+            }
+        }
+    }
+
+    positions
+}
+
+fn add_chunk_and_neighbors(
+    affected: &mut HashSet<ChunkPosition>,
+    position: ChunkPosition,
+) {
+    affected.insert(position);
+    affected.insert(ChunkPosition::new(position.x - 1, position.y, position.z));
+    affected.insert(ChunkPosition::new(position.x + 1, position.y, position.z));
+    affected.insert(ChunkPosition::new(position.x, position.y - 1, position.z));
+    affected.insert(ChunkPosition::new(position.x, position.y + 1, position.z));
+    affected.insert(ChunkPosition::new(position.x, position.y, position.z - 1));
+    affected.insert(ChunkPosition::new(position.x, position.y, position.z + 1));
+}
+
+fn chunk_world_position(position: ChunkPosition) -> Vec3 {
+    Vec3::new(
+        position.x as f32 * CHUNK_SIZE as f32,
+        position.y as f32 * CHUNK_SIZE as f32,
+        position.z as f32 * CHUNK_SIZE as f32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desired_area_contains_three_by_three_columns_and_five_vertical_chunks() {
+        let positions = desired_chunk_positions(0, 0, 1, 5);
+
+        assert_eq!(positions.len(), 45);
+        assert!(positions.contains(&ChunkPosition::new(-1, 0, -1)));
+        assert!(positions.contains(&ChunkPosition::new(1, 4, 1)));
+        assert!(!positions.contains(&ChunkPosition::new(2, 0, 0)));
+    }
+
+    #[test]
+    fn desired_area_moves_with_player_chunk_coordinates() {
+        let positions = desired_chunk_positions(3, -2, 1, 5);
+
+        assert_eq!(positions.len(), 45);
+        assert!(positions.contains(&ChunkPosition::new(2, 0, -3)));
+        assert!(positions.contains(&ChunkPosition::new(4, 4, -1)));
+        assert!(!positions.contains(&ChunkPosition::new(1, 0, -2)));
+    }
+
+    #[test]
+    fn changed_chunk_marks_itself_and_six_neighbors_for_remeshing() {
+        let mut affected = HashSet::new();
+        let position = ChunkPosition::new(2, 3, -1);
+
+        add_chunk_and_neighbors(&mut affected, position);
+
+        assert_eq!(affected.len(), 7);
+        assert!(affected.contains(&position));
+        assert!(affected.contains(&ChunkPosition::new(1, 3, -1)));
+        assert!(affected.contains(&ChunkPosition::new(3, 3, -1)));
+        assert!(affected.contains(&ChunkPosition::new(2, 2, -1)));
+        assert!(affected.contains(&ChunkPosition::new(2, 4, -1)));
+        assert!(affected.contains(&ChunkPosition::new(2, 3, -2)));
+        assert!(affected.contains(&ChunkPosition::new(2, 3, 0)));
+    }
 }
