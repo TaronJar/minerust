@@ -8,7 +8,7 @@ use bevy::{
 
 use crate::{
     player::{PlayerCamera, PlayerPhysics, PlayerPosition},
-    renderer::{build_chunk_mesh, build_distant_terrain_mesh},
+    renderer::build_chunk_mesh,
     world::{
         chunk::{ChunkManager, ChunkPosition, CHUNK_SIZE},
         generation::{ChunkGenerator, TerrainGenerator, SEA_LEVEL},
@@ -17,8 +17,8 @@ use crate::{
 };
 
 const WORLD_SEED: i32 = 12345;
-const HORIZONTAL_CHUNK_RADIUS: i32 = 1;
-const VERTICAL_CHUNK_COUNT: i32 = 8;
+const HORIZONTAL_CHUNK_RADIUS: i32 = 6;
+const VERTICAL_CHUNK_COUNT: i32 = 9;
 const MAX_ACTIVE_CHUNK_GENERATION_TASKS: usize = 4;
 const MAX_ACTIVE_CHUNK_MESH_TASKS: usize = 2;
 const PLAYER_SPAWN_X: f32 = 8.0;
@@ -78,18 +78,6 @@ struct ChunkStreamingState {
 
 #[derive(Resource)]
 struct DistantTerrainState {
-    center_x: i32,
-    center_z: i32,
-}
-
-#[derive(Resource, Default)]
-struct PendingDistantTerrainTask {
-    active: Option<(i32, i32, Task<Mesh>)>,
-}
-
-#[derive(Component)]
-struct DistantTerrainTag;
-
 #[derive(Resource, Default)]
 struct PendingChunkTasks {
     active: Vec<(ChunkPosition, Task<crate::world::chunk::Chunk>)>,
@@ -108,10 +96,8 @@ impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PendingChunkTasks>()
             .init_resource::<PendingChunkMeshTasks>()
-            .init_resource::<PendingDistantTerrainTask>()
             .add_systems(Startup, setup_scene)
             .add_systems(Update, (update_day_night_cycle, animate_water_surfaces))
-            .add_systems(Update, (update_distant_terrain, collect_distant_terrain).chain())
             .add_systems(
                 Update,
                 (
@@ -128,6 +114,7 @@ fn setup_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pending_chunks: ResMut<PendingChunkTasks>,
 ) {
     let settings = ChunkStreamingSettings {
         world_seed: WORLD_SEED,
@@ -137,14 +124,22 @@ fn setup_scene(
 
     let generator = ChunkGenerator::new(settings.world_seed);
     let mut chunk_manager = ChunkManager::new();
-    let initial_positions = desired_chunk_positions(
+    // Build only the immediate 3x3 area synchronously. The rest of the
+    // Minecraft-style render distance is streamed in the background.
+    let initial_positions = desired_chunk_positions(0, 0, 1, settings.vertical_chunk_count);
+    let initially_loaded: HashSet<_> = initial_positions.iter().copied().collect();
+    let initial_desired: HashSet<_> = desired_chunk_positions(
         0,
         0,
         settings.horizontal_radius,
         settings.vertical_chunk_count,
-    );
-
-    let initial_desired = initial_positions.iter().copied().collect();
+    )
+    .into_iter()
+    .collect();
+    pending_chunks.queued = initial_desired
+        .difference(&initially_loaded)
+        .copied()
+        .collect();
 
     // Generate the initial area before meshing so shared boundary faces are culled.
     for position in &initial_positions {
@@ -241,22 +236,7 @@ fn setup_scene(
         Transform::from_xyz(PLAYER_SPAWN_X, spawn_height, PLAYER_SPAWN_Z),
     ));
 
-    // A lightweight terrain ring extends the visible landscape far beyond voxel chunks.
-    let distant_terrain = build_distant_terrain_mesh(
-        &terrain,
-        PLAYER_SPAWN_X as i64,
-        PLAYER_SPAWN_Z as i64,
-    );
-    commands.spawn((
-        Mesh3d(meshes.add(distant_terrain)),
-        MeshMaterial3d(opaque_material),
-        Transform::from_xyz(PLAYER_SPAWN_X, 0.0, PLAYER_SPAWN_Z),
-        DistantTerrainTag,
-    ));
-    commands.insert_resource(DistantTerrainState {
-        center_x: 0,
-        center_z: 0,
-    });
+
 }
 
 /// Slowly moves the sun through a full day/night cycle.
@@ -292,80 +272,6 @@ fn update_day_night_cycle(
     clear_color.0 = Color::srgb(sky.x, sky.y, sky.z);
 }
 
-
-/// Rebuilds the distant terrain ring asynchronously when the player enters another chunk.
-fn update_distant_terrain(
-    player: Query<&Transform, With<PlayerCamera>>,
-    mut state: ResMut<DistantTerrainState>,
-    mut pending: ResMut<PendingDistantTerrainTask>,
-) {
-    let Ok(transform) = player.single() else {
-        return;
-    };
-
-    let center_x = (transform.translation.x.floor() as i32).div_euclid(CHUNK_SIZE as i32);
-    let center_z = (transform.translation.z.floor() as i32).div_euclid(CHUNK_SIZE as i32);
-
-    if center_x == state.center_x && center_z == state.center_z {
-        return;
-    }
-
-    state.center_x = center_x;
-    state.center_z = center_z;
-
-    let world_center_x = i64::from(center_x) * CHUNK_SIZE as i64 + CHUNK_SIZE as i64 / 2;
-    let world_center_z = i64::from(center_z) * CHUNK_SIZE as i64 + CHUNK_SIZE as i64 / 2;
-    let seed = WORLD_SEED;
-
-    // Replacing the task drops any obsolete request if the player moved again.
-    pending.active = Some((
-        center_x,
-        center_z,
-        AsyncComputeTaskPool::get().spawn(async move {
-            build_distant_terrain_mesh(
-                &TerrainGenerator::new(seed),
-                world_center_x,
-                world_center_z,
-            )
-        }),
-    ));
-}
-
-/// Installs only the newest completed distant terrain mesh.
-fn collect_distant_terrain(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    state: Res<DistantTerrainState>,
-    mut pending: ResMut<PendingDistantTerrainTask>,
-    distant_entities: Query<Entity, With<DistantTerrainTag>>,
-) {
-    let completed = match pending.active.as_mut() {
-        Some((center_x, center_z, task)) => {
-            future::block_on(future::poll_once(task))
-                .map(|mesh| (*center_x, *center_z, mesh))
-        }
-        None => None,
-    };
-
-    let Some((center_x, center_z, mesh)) = completed else {
-        return;
-    };
-    pending.active = None;
-
-    if center_x != state.center_x || center_z != state.center_z {
-        return;
-    }
-
-    let Ok(entity) = distant_entities.single() else {
-        return;
-    };
-    let world_x = center_x as f32 * CHUNK_SIZE as f32 + CHUNK_SIZE as f32 * 0.5;
-    let world_z = center_z as f32 * CHUNK_SIZE as f32 + CHUNK_SIZE as f32 * 0.5;
-    commands.entity(entity).insert((
-        Mesh3d(meshes.add(mesh)),
-        Transform::from_xyz(world_x, 0.0, world_z),
-    ));
-}
 
 /// Loads the desired area around the player and unloads chunks outside it.
 /// Only chunks whose own neighborhood changed have their meshes rebuilt.
