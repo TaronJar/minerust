@@ -115,7 +115,7 @@ fn setup_scene(
 
         let world_position = chunk_world_position(position);
         commands.spawn((
-            Mesh3d(meshes.add(build_chunk_mesh(&mesh_data))),
+            Mesh3d(meshes.add(build_chunk_mesh(mesh_data))),
             MeshMaterial3d(material_handle.clone()),
             Transform::from_translation(world_position),
             ChunkRenderTag(position),
