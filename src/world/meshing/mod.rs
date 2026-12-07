@@ -65,15 +65,12 @@ impl ChunkMesher {
                                 continue;
                             }
 
-                            let mut offset = [0i32; 3];
-                            offset[axis] = if positive { 1 } else { -1 };
-
                             if Self::neighbor_occludes(
                                 chunk,
                                 chunks,
-                                chunk_position,
                                 local_position,
-                                offset,
+                                axis,
+                                positive,
                             ) {
                                 continue;
                             }
@@ -201,64 +198,65 @@ impl ChunkMesher {
     fn neighbor_occludes(
         chunk: &Chunk,
         chunks: &ChunkManager,
-        chunk_position: ChunkPosition,
         local: LocalBlockPosition,
-        offset: [i32; 3],
+        axis: usize,
+        positive: bool,
     ) -> bool {
-        let neighbor = [
-            local.x as i32 + offset[0],
-            local.y as i32 + offset[1],
-            local.z as i32 + offset[2],
-        ];
-
-        let size = CHUNK_SIZE as i32;
-        let mut neighbor_chunk = chunk_position;
-        let mut neighbor_local = neighbor;
-
-        for axis in 0..3 {
-            if neighbor[axis] < 0 {
-                let Some(value) = [neighbor_chunk.x, neighbor_chunk.y, neighbor_chunk.z][axis].checked_sub(1) else {
-                    return false;
-                };
-                match axis {
-                    0 => neighbor_chunk.x = value,
-                    1 => neighbor_chunk.y = value,
-                    _ => neighbor_chunk.z = value,
-                }
-                neighbor_local[axis] += size;
-            } else if neighbor[axis] >= size {
-                let Some(value) = [neighbor_chunk.x, neighbor_chunk.y, neighbor_chunk.z][axis].checked_add(1) else {
-                    return false;
-                };
-                match axis {
-                    0 => neighbor_chunk.x = value,
-                    1 => neighbor_chunk.y = value,
-                    _ => neighbor_chunk.z = value,
-                }
-                neighbor_local[axis] -= size;
-            }
-        }
-
-        let neighbor_block = if neighbor_chunk == chunk_position {
-            chunk.get_block(LocalBlockPosition::new(
-                neighbor_local[0] as usize,
-                neighbor_local[1] as usize,
-                neighbor_local[2] as usize,
-            ))
+        let coordinate = match axis {
+            0 => local.x,
+            1 => local.y,
+            _ => local.z,
+        };
+        let crosses_chunk_boundary = if positive {
+            coordinate + 1 == CHUNK_SIZE
         } else {
-            chunks.get_block_local(
-                neighbor_chunk,
-                LocalBlockPosition::new(
-                    neighbor_local[0] as usize,
-                    neighbor_local[1] as usize,
-                    neighbor_local[2] as usize,
-                ),
-            )
+            coordinate == 0
         };
 
-        neighbor_block.is_some_and(|block| {
-            get_definition(block).render_type == BlockRenderType::Opaque
-        })
+        if !crosses_chunk_boundary {
+            let mut neighbor = [local.x, local.y, local.z];
+            neighbor[axis] = if positive {
+                coordinate + 1
+            } else {
+                coordinate - 1
+            };
+            return chunk
+                .get_block(LocalBlockPosition::new(neighbor[0], neighbor[1], neighbor[2]))
+                .is_some_and(|block| {
+                    get_definition(block).render_type == BlockRenderType::Opaque
+                });
+        }
+
+        let mut neighbor_chunk = chunk.position();
+        let mut neighbor_local = [local.x, local.y, local.z];
+        neighbor_local[axis] = if positive { 0 } else { CHUNK_SIZE - 1 };
+
+        let adjacent_coordinate = match (axis, positive) {
+            (0, true) => neighbor_chunk.x.checked_add(1).map(|value| neighbor_chunk.x = value),
+            (0, false) => neighbor_chunk.x.checked_sub(1).map(|value| neighbor_chunk.x = value),
+            (1, true) => neighbor_chunk.y.checked_add(1).map(|value| neighbor_chunk.y = value),
+            (1, false) => neighbor_chunk.y.checked_sub(1).map(|value| neighbor_chunk.y = value),
+            (2, true) => neighbor_chunk.z.checked_add(1).map(|value| neighbor_chunk.z = value),
+            (2, false) => neighbor_chunk.z.checked_sub(1).map(|value| neighbor_chunk.z = value),
+            _ => None,
+        };
+
+        if adjacent_coordinate.is_none() {
+            return false;
+        }
+
+        chunks
+            .get_block_local(
+                neighbor_chunk,
+                LocalBlockPosition::new(
+                    neighbor_local[0],
+                    neighbor_local[1],
+                    neighbor_local[2],
+                ),
+            )
+            .is_some_and(|block| {
+                get_definition(block).render_type == BlockRenderType::Opaque
+            })
     }
 }
 
