@@ -57,9 +57,7 @@ impl ChunkMesher {
 
                             let local_position =
                                 LocalBlockPosition::new(local[0], local[1], local[2]);
-                            let Some(block) = chunk.get_block(local_position) else {
-                                continue;
-                            };
+                            let block = chunk.get_block_unchecked(local_position);
 
                             if get_definition(block).render_type != BlockRenderType::Opaque {
                                 continue;
@@ -220,11 +218,12 @@ impl ChunkMesher {
             } else {
                 coordinate - 1
             };
-            return chunk
-                .get_block(LocalBlockPosition::new(neighbor[0], neighbor[1], neighbor[2]))
-                .is_some_and(|block| {
-                    get_definition(block).render_type == BlockRenderType::Opaque
-                });
+            let neighbor_block = chunk.get_block_unchecked(LocalBlockPosition::new(
+                neighbor[0],
+                neighbor[1],
+                neighbor[2],
+            ));
+            return get_definition(neighbor_block).render_type == BlockRenderType::Opaque;
         }
 
         let mut neighbor_chunk = chunk.position();
