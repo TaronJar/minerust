@@ -27,15 +27,23 @@ The first build downloads and compiles Bevy and its dependencies, so it can take
 - [x] Initialize the Rust project
 - [x] Add Bevy
 - [x] Add a minimal 3D scene with a ground plane, test cube, light, and camera
-- [ ] Verify the build and launch on Windows
+- [x] Verify the build and launch on Windows
 
 ## Planned development
 
-1. Establish the application structure and game states.
+1. Establish the application and module structure.
 2. Implement block definitions and chunk storage.
 3. Generate chunk meshes from voxel data.
 4. Add player movement and block interaction.
 5. Build procedural terrain generation.
 6. Add lighting, fluids, persistence, inventory, and other gameplay systems.
+
+## Source layout
+
+- `src/main.rs` — application entry point
+- `src/app/` — application setup and top-level plugins
+- `src/scene/` — temporary startup scene used to verify rendering
+
+As gameplay systems are added, they will live in focused modules rather than being accumulated in a single source file.
 
 Each milestone will be kept small enough to build and test before moving on.
