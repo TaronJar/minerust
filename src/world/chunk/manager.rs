@@ -127,6 +127,25 @@ mod tests {
     }
 
     #[test]
+    fn cloned_neighborhood_contains_only_the_center_and_loaded_face_neighbors() {
+        let mut manager = ChunkManager::new();
+        let center = ChunkPosition::new(0, 0, 0);
+        manager.create_chunk(center);
+        manager.create_chunk(ChunkPosition::new(1, 0, 0));
+        manager.create_chunk(ChunkPosition::new(0, 0, -1));
+        manager.create_chunk(ChunkPosition::new(2, 0, 0));
+
+        let snapshot = manager.clone_neighborhood(center);
+        let positions: std::collections::HashSet<_> = snapshot.chunk_positions().collect();
+
+        assert_eq!(positions.len(), 3);
+        assert!(positions.contains(&center));
+        assert!(positions.contains(&ChunkPosition::new(1, 0, 0)));
+        assert!(positions.contains(&ChunkPosition::new(0, 0, -1)));
+        assert!(!positions.contains(&ChunkPosition::new(2, 0, 0)));
+    }
+
+    #[test]
     fn iterates_over_loaded_chunk_positions() {
         let mut manager = ChunkManager::new();
         let first = ChunkPosition::new(-1, 0, 2);
