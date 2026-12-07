@@ -401,7 +401,7 @@ fn collect_generated_meshes(
             continue;
         }
 
-        let mesh_handle = meshes.add(build_chunk_mesh(&mesh_data));
+        let mesh_handle = meshes.add(build_chunk_mesh(mesh_data));
         if let Some(entity) = existing_entity {
             // Keep the old mesh visible until this replacement is installed.
             commands.entity(entity).insert(Mesh3d(mesh_handle));
