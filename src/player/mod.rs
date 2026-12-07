@@ -4,7 +4,7 @@ mod movement;
 use bevy::prelude::*;
 
 pub use controller::PlayerCamera;
-pub use movement::PlayerPhysics;
+pub use movement::{PlayerPhysics, PlayerPosition};
 
 pub struct PlayerPlugin;
 
@@ -16,6 +16,7 @@ impl Plugin for PlayerPlugin {
                 controller::capture_mouse,
                 controller::look_around,
                 movement::capture_jump_input,
+                movement::interpolate_player,
             ),
         );
         app.init_resource::<movement::JumpInputBuffer>();
