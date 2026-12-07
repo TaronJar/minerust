@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use bevy::{
+    mesh::VertexAttributeValues,
     prelude::*,
     tasks::{futures_lite::future, AsyncComputeTaskPool, Task},
 };
@@ -10,7 +11,7 @@ use crate::{
     renderer::build_chunk_mesh,
     world::{
         chunk::{ChunkManager, ChunkPosition, CHUNK_SIZE},
-        generation::{ChunkGenerator, TerrainGenerator},
+        generation::{ChunkGenerator, TerrainGenerator, SEA_LEVEL},
         meshing::{ChunkMeshData, ChunkMesher, WaterMesher},
     },
 };
@@ -52,6 +53,14 @@ struct ChunkRenderTag {
 }
 
 #[derive(Component)]
+struct WaterSurfaceAnimation {
+    base_positions: Vec<[f32; 3]>,
+    surface_y: f32,
+    origin_x: f32,
+    origin_z: f32,
+}
+
+#[derive(Component)]
 struct SunLight;
 
 #[derive(Resource)]
@@ -86,7 +95,7 @@ impl Plugin for ScenePlugin {
         app.init_resource::<PendingChunkTasks>()
             .init_resource::<PendingChunkMeshTasks>()
             .add_systems(Startup, setup_scene)
-            .add_systems(Update, update_day_night_cycle)
+            .add_systems(Update, (update_day_night_cycle, animate_water_surfaces))
             .add_systems(
                 Update,
                 (
@@ -158,14 +167,16 @@ fn setup_scene(
 
         let water_mesh = WaterMesher::build(chunk, &chunk_manager);
         if !water_mesh.is_empty() {
+            let (water_mesh, animation) = build_water_render_mesh(water_mesh, position);
             commands.spawn((
-                Mesh3d(meshes.add(build_chunk_mesh(water_mesh))),
+                Mesh3d(meshes.add(water_mesh)),
                 MeshMaterial3d(water_material.clone()),
                 Transform::from_translation(world_position),
                 ChunkRenderTag {
                     position,
                     layer: ChunkRenderLayer::Water,
                 },
+                animation,
             ));
         }
     }
@@ -565,16 +576,85 @@ fn install_chunk_layer(
         return;
     }
 
-    let mesh_handle = meshes.add(build_chunk_mesh(mesh_data));
-    if let Some(entity) = existing_entity {
-        commands.entity(entity).insert(Mesh3d(mesh_handle));
+    if layer == ChunkRenderLayer::Water {
+        let (mesh, animation) = build_water_render_mesh(mesh_data, position);
+        let mesh_handle = meshes.add(mesh);
+        if let Some(entity) = existing_entity {
+            commands.entity(entity).insert((Mesh3d(mesh_handle), animation));
+        } else {
+            commands.spawn((
+                Mesh3d(mesh_handle),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(chunk_world_position(position)),
+                ChunkRenderTag { position, layer },
+                animation,
+            ));
+        }
     } else {
-        commands.spawn((
-            Mesh3d(mesh_handle),
-            MeshMaterial3d(material.clone()),
-            Transform::from_translation(chunk_world_position(position)),
-            ChunkRenderTag { position, layer },
-        ));
+        let mesh_handle = meshes.add(build_chunk_mesh(mesh_data));
+        if let Some(entity) = existing_entity {
+            commands.entity(entity).insert(Mesh3d(mesh_handle));
+        } else {
+            commands.spawn((
+                Mesh3d(mesh_handle),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(chunk_world_position(position)),
+                ChunkRenderTag { position, layer },
+            ));
+        }
+    }
+}
+
+fn build_water_render_mesh(
+    data: ChunkMeshData,
+    position: ChunkPosition,
+) -> (Mesh, WaterSurfaceAnimation) {
+    let base_positions = data.positions.clone();
+    let surface_y = (SEA_LEVEL + 1 - i64::from(position.y) * CHUNK_SIZE as i64) as f32;
+    let origin_x = position.x as f32 * CHUNK_SIZE as f32;
+    let origin_z = position.z as f32 * CHUNK_SIZE as f32;
+
+    (
+        build_chunk_mesh(data),
+        WaterSurfaceAnimation {
+            base_positions,
+            surface_y,
+            origin_x,
+            origin_z,
+        },
+    )
+}
+
+fn animate_water_surfaces(
+    time: Res<Time>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    water_surfaces: Query<(&Mesh3d, &WaterSurfaceAnimation)>,
+) {
+    let elapsed = time.elapsed_secs();
+
+    for (mesh_3d, animation) in &water_surfaces {
+        let Some(mesh) = meshes.get_mut(&mesh_3d.0) else {
+            continue;
+        };
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+        else {
+            continue;
+        };
+
+        for (position, base) in positions.iter_mut().zip(&animation.base_positions) {
+            *position = *base;
+            if (base[1] - animation.surface_y).abs() > 0.001 {
+                continue;
+            }
+
+            let world_x = base[0] + animation.origin_x;
+            let world_z = base[2] + animation.origin_z;
+            let wave = (world_x * 0.24 + elapsed * 1.15).sin() * 0.035
+                + (world_z * 0.19 - elapsed * 0.85).sin() * 0.025
+                + ((world_x + world_z) * 0.12 + elapsed * 0.62).sin() * 0.015;
+            position[1] += wave;
+        }
     }
 }
 
