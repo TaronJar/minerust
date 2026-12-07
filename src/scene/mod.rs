@@ -68,7 +68,7 @@ fn setup_scene(
     // Broad sunlight gives every terrain face consistent directional lighting.
     commands.spawn((
         DirectionalLight {
-            illuminance: 8_000.0,
+            illuminance: 5_000.0,
             shadow_maps_enabled: false,
             ..DirectionalLight::default()
         },
@@ -81,10 +81,10 @@ fn setup_scene(
         Camera3d::default(),
         AmbientLight {
             color: Color::WHITE,
-            brightness: 25.0,
+            brightness: 8.0,
             ..AmbientLight::default()
         },
-        Transform::from_xyz(26.0, 78.0, 26.0)
+        Transform::from_xyz(70.0, 112.0, 82.0)
             .looking_at(Vec3::new(8.0, 46.0, 8.0), Vec3::Y),
     ));
 }
