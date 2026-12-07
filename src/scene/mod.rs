@@ -31,6 +31,13 @@ struct ChunkMaterial(Handle<StandardMaterial>);
 #[derive(Component)]
 struct ChunkRenderTag(ChunkPosition);
 
+#[derive(Resource)]
+struct ChunkStreamingState {
+    center_x: i32,
+    center_z: i32,
+    desired: HashSet<ChunkPosition>,
+}
+
 #[derive(Resource, Default)]
 struct PendingChunkTasks(Vec<(ChunkPosition, Task<crate::world::chunk::Chunk>)>);
 
@@ -108,6 +115,11 @@ fn setup_scene(
     }
 
     commands.insert_resource(chunk_manager);
+    commands.insert_resource(ChunkStreamingState {
+        center_x: 0,
+        center_z: 0,
+        desired: initial_positions.into_iter().collect(),
+    });
     commands.insert_resource(settings);
     commands.insert_resource(ChunkMaterial(material_handle));
 
@@ -145,6 +157,7 @@ fn setup_scene(
 fn update_chunk_streaming(
     mut commands: Commands,
     settings: Res<ChunkStreamingSettings>,
+    mut streaming_state: ResMut<ChunkStreamingState>,
     mut chunks: ResMut<ChunkManager>,
     mut pending: ResMut<PendingChunkTasks>,
     mut pending_meshes: ResMut<PendingChunkMeshTasks>,
@@ -160,12 +173,20 @@ fn update_chunk_streaming(
     let center_z = (player_transform.translation.z.floor() as i32)
         .div_euclid(CHUNK_SIZE as i32);
 
+    if center_x == streaming_state.center_x && center_z == streaming_state.center_z {
+        return;
+    }
+
     let desired = desired_chunk_positions(
         center_x,
         center_z,
         settings.horizontal_radius,
         settings.vertical_chunk_count,
     );
+    streaming_state.center_x = center_x;
+    streaming_state.center_z = center_z;
+    streaming_state.desired = desired.clone();
+
     let loaded: HashSet<_> = chunks.chunk_positions().collect();
 
     let to_unload: Vec<_> = loaded.difference(&desired).copied().collect();
@@ -213,27 +234,13 @@ fn update_chunk_streaming(
 /// Collects finished CPU generation jobs and schedules background mesh builds.
 fn collect_generated_chunks(
     mut commands: Commands,
-    settings: Res<ChunkStreamingSettings>,
+    streaming_state: Res<ChunkStreamingState>,
     mut chunks: ResMut<ChunkManager>,
     mut pending: ResMut<PendingChunkTasks>,
     mut pending_meshes: ResMut<PendingChunkMeshTasks>,
-    player: Query<&Transform, With<PlayerCamera>>,
     rendered_chunks: Query<(Entity, &ChunkRenderTag)>,
 ) {
-    let Ok(player_transform) = player.single() else {
-        return;
-    };
-
-    let center_x = (player_transform.translation.x.floor() as i32)
-        .div_euclid(CHUNK_SIZE as i32);
-    let center_z = (player_transform.translation.z.floor() as i32)
-        .div_euclid(CHUNK_SIZE as i32);
-    let desired = desired_chunk_positions(
-        center_x,
-        center_z,
-        settings.horizontal_radius,
-        settings.vertical_chunk_count,
-    );
+    let desired = &streaming_state.desired;
 
     let mut completed = Vec::new();
     pending.0.retain_mut(|(position, task)| {
@@ -336,25 +343,11 @@ fn collect_generated_meshes(
     mut meshes: ResMut<Assets<Mesh>>,
     material: Res<ChunkMaterial>,
     chunks: Res<ChunkManager>,
-    settings: Res<ChunkStreamingSettings>,
+    streaming_state: Res<ChunkStreamingState>,
     mut pending: ResMut<PendingChunkMeshTasks>,
-    player: Query<&Transform, With<PlayerCamera>>,
     rendered_chunks: Query<(Entity, &ChunkRenderTag)>,
 ) {
-    let Ok(player_transform) = player.single() else {
-        return;
-    };
-
-    let center_x = (player_transform.translation.x.floor() as i32)
-        .div_euclid(CHUNK_SIZE as i32);
-    let center_z = (player_transform.translation.z.floor() as i32)
-        .div_euclid(CHUNK_SIZE as i32);
-    let desired = desired_chunk_positions(
-        center_x,
-        center_z,
-        settings.horizontal_radius,
-        settings.vertical_chunk_count,
-    );
+    let desired = &streaming_state.desired;
 
     let mut completed = Vec::new();
     pending.0.retain_mut(|(position, signature, task)| {
