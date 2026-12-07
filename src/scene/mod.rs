@@ -261,6 +261,15 @@ mod tests {
     }
 
     #[test]
+    fn moving_one_chunk_loads_and_unloads_one_column() {
+        let current = desired_chunk_positions(0, 0, 1, 5);
+        let next = desired_chunk_positions(1, 0, 1, 5);
+
+        assert_eq!(current.difference(&next).count(), 15);
+        assert_eq!(next.difference(&current).count(), 15);
+    }
+
+    #[test]
     fn changed_chunk_marks_itself_and_six_neighbors_for_remeshing() {
         let mut affected = HashSet::new();
         let position = ChunkPosition::new(2, 3, -1);
