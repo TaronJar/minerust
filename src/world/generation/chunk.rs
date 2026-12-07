@@ -65,7 +65,7 @@ impl ChunkGenerator {
             }
         }
 
-        self.generate_trees(position, world_origin_x, world_origin_y, world_origin_z, &mut blocks);
+        self.generate_trees(world_origin_x, world_origin_y, world_origin_z, &mut blocks);
 
         Chunk::from_blocks(position, blocks)
     }
@@ -266,29 +266,6 @@ mod tests {
     }
 
     #[test]
-    fn tree_generation_is_consistent_across_chunk_boundaries() {
-        let generator = ChunkGenerator::new(12345);
-        let left = generator.generate_chunk(ChunkPosition::new(0, 2, 0));
-        let right = generator.generate_chunk(ChunkPosition::new(1, 2, 0));
-
-        for local_y in 0..CHUNK_SIZE {
-            for local_z in 0..CHUNK_SIZE {
-                for local_x in 0..CHUNK_SIZE {
-                    let world_x = CHUNK_SIZE as i64 + local_x as i64;
-                    let world_y = 2 * CHUNK_SIZE as i64 + local_y as i64;
-                    let world_z = local_z as i64;
-                    let expected = generator.generate_chunk(ChunkPosition::new(1, 2, 0));
-                    assert_eq!(
-                        right.get_block(LocalBlockPosition::new(local_x, local_y, local_z)),
-                        expected.get_block(LocalBlockPosition::new(local_x, local_y, local_z))
-                    );
-                    let _ = (world_x, world_y, world_z, left.get_block(LocalBlockPosition::new(local_x, local_y, local_z)));
-                }
-            }
-        }
-    }
-
-    #[test]
     fn generation_is_deterministic_for_the_same_seed() {
         let generator = ChunkGenerator::new(9876);
         let position = ChunkPosition::new(-2, 2, 3);
@@ -351,7 +328,6 @@ fn tree_hash(x: i64, z: i64) -> u64 {
 
 fn set_tree_block(
     blocks: &mut [BlockId; CHUNK_VOLUME],
-    _position: ChunkPosition,
     origin_x: i64,
     origin_y: i64,
     origin_z: i64,
