@@ -189,14 +189,18 @@ mod tests {
         let (chunk, surface, _) =
             find_surface_in_chunk(&generator, ChunkPosition::new(0, 2, 0));
 
-        assert_eq!(chunk.get_block(surface), Some(BlockId::Grass));
+        let surface_block = if generator.terrain.biome_at(
+            i64::from(surface.x), i64::from(surface.z)
+        ) == super::Biome::Desert { BlockId::Sand } else { BlockId::Grass };
+        let subsurface_block = if surface_block == BlockId::Sand { BlockId::Sand } else { BlockId::Dirt };
+        assert_eq!(chunk.get_block(surface), Some(surface_block));
         assert_eq!(
             chunk.get_block(LocalBlockPosition::new(surface.x, surface.y - 1, surface.z)),
-            Some(BlockId::Dirt)
+            Some(subsurface_block)
         );
         assert_eq!(
             chunk.get_block(LocalBlockPosition::new(surface.x, surface.y - 3, surface.z)),
-            Some(BlockId::Dirt)
+            Some(subsurface_block)
         );
         assert_eq!(
             chunk.get_block(LocalBlockPosition::new(surface.x, surface.y - 4, surface.z)),
@@ -308,7 +312,8 @@ mod tests {
                     surface_blocks_found += 1;
                     assert_eq!(
                         chunk.get_block(LocalBlockPosition::new(x, local_y as usize, z)),
-                        Some(BlockId::Grass)
+                        Some(if generator.terrain.biome_at(origin_x + x as i64, origin_z + z as i64)
+                            == super::Biome::Desert { BlockId::Sand } else { BlockId::Grass })
                     );
                 }
             }
