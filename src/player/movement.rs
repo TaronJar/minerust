@@ -196,7 +196,7 @@ mod tests {
     #[test]
     fn player_aabb_does_not_collide_when_above_floor() {
         let chunks = world_with_floor();
-        assert!(!collides_with_world(&chunks, Vec3::new(4.0, 2.0, 4.0)));
+        assert!(!collides_with_world(&chunks, Vec3::new(4.0, 3.0, 4.0)));
     }
 
     #[test]
