@@ -177,8 +177,15 @@ fn update_chunk_streaming(
 
     let mut affected = HashSet::new();
 
+    // Unloaded chunks disappear immediately, but neighboring chunks keep their
+    // current meshes until replacement meshes are ready.
     for position in to_unload {
         chunks.remove_chunk(position);
+        for (entity, render_tag) in &rendered_chunks {
+            if render_tag.0 == position {
+                commands.entity(entity).despawn();
+            }
+        }
         add_chunk_and_neighbors(&mut affected, position);
     }
 
@@ -194,12 +201,8 @@ fn update_chunk_streaming(
         pending.0.push((position, task));
     }
 
-    // Remove old render entities for changed chunks and their six neighbors.
-    for (entity, render_tag) in &rendered_chunks {
-        if affected.contains(&render_tag.0) {
-            commands.entity(entity).despawn();
-        }
-    }
+    // Keep existing neighbor meshes visible while replacement meshes are built.
+    // New geometry is swapped in only after its background task completes.
 
     // Rebuild only meshes whose neighbor availability may have changed, off-thread.
     for position in affected {
@@ -260,11 +263,8 @@ fn collect_generated_chunks(
         return;
     }
 
-    for (entity, tag) in &rendered_chunks {
-        if affected.contains(&tag.0) {
-            commands.entity(entity).despawn();
-        }
-    }
+    // Do not remove existing render entities here. Their replacement meshes
+    // will be installed atomically when the corresponding worker task finishes.
 
     for position in affected {
         spawn_chunk_mesh_task(position, &chunks, &mut pending_meshes);
@@ -374,22 +374,30 @@ fn collect_generated_meshes(
             continue;
         }
 
-        for (entity, tag) in &rendered_chunks {
-            if tag.0 == position {
-                commands.entity(entity).despawn();
-            }
-        }
+        let existing_entity = rendered_chunks
+            .iter()
+            .find_map(|(entity, tag)| (tag.0 == position).then_some(entity));
 
         if mesh_data.is_empty() {
+            if let Some(entity) = existing_entity {
+                commands.entity(entity).despawn();
+            }
             continue;
         }
 
-        commands.spawn((
-            Mesh3d(meshes.add(build_chunk_mesh(&mesh_data))),
-            MeshMaterial3d(material.0.clone()),
-            Transform::from_translation(chunk_world_position(position)),
-            ChunkRenderTag(position),
-        ));
+        let mesh_handle = meshes.add(build_chunk_mesh(&mesh_data));
+        if let Some(entity) = existing_entity {
+            // Replace the mesh on the existing entity. The old mesh stays visible
+            // until this command is applied, avoiding a black/empty frame.
+            commands.entity(entity).insert(Mesh3d(mesh_handle));
+        } else {
+            commands.spawn((
+                Mesh3d(mesh_handle),
+                MeshMaterial3d(material.0.clone()),
+                Transform::from_translation(chunk_world_position(position)),
+                ChunkRenderTag(position),
+            ));
+        }
     }
 }
 
