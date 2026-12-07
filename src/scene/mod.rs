@@ -16,6 +16,7 @@ const WORLD_SEED: i32 = 12345;
 const HORIZONTAL_CHUNK_RADIUS: i32 = 1;
 const VERTICAL_CHUNK_COUNT: i32 = 5;
 const MAX_ACTIVE_CHUNK_GENERATION_TASKS: usize = 4;
+const MAX_ACTIVE_CHUNK_MESH_TASKS: usize = 2;
 const PLAYER_SPAWN_X: f32 = 8.0;
 const PLAYER_SPAWN_Z: f32 = 8.0;
 
@@ -46,9 +47,10 @@ struct PendingChunkTasks {
 }
 
 #[derive(Resource, Default)]
-struct PendingChunkMeshTasks(
-    Vec<(ChunkPosition, [bool; 7], Task<ChunkMeshData>)>,
-);
+struct PendingChunkMeshTasks {
+    active: Vec<(ChunkPosition, [bool; 7], Task<ChunkMeshData>)>,
+    queued: Vec<(ChunkPosition, [bool; 7])>,
+}
 
 pub struct ScenePlugin;
 
@@ -293,7 +295,7 @@ fn collect_generated_chunks(
 }
 
 
-/// Captures an immutable chunk neighborhood and performs CPU meshing on a worker thread.
+/// Queues a mesh rebuild for the current neighborhood snapshot.
 fn spawn_chunk_mesh_task(
     position: ChunkPosition,
     chunks: &ChunkManager,
@@ -303,27 +305,33 @@ fn spawn_chunk_mesh_task(
         return;
     }
 
-    let snapshot = chunks.clone_neighborhood(position);
-    let signature = neighborhood_signature(&snapshot, position);
+    let signature = neighborhood_signature(chunks, position);
+    queue_mesh_request(&mut pending.queued, position, signature);
 
-    if pending
-        .0
-        .iter()
-        .any(|(pending_position, pending_signature, _)| {
-            *pending_position == position && *pending_signature == signature
-        })
-    {
-        return;
+    // An identical active task already produces the requested neighborhood.
+    if pending.active.iter().any(|(active_position, active_signature, _)| {
+        *active_position == position && *active_signature == signature
+    }) {
+        pending.queued.retain(|(queued_position, queued_signature)| {
+            *queued_position != position || *queued_signature != signature
+        });
     }
+}
 
-    let task = AsyncComputeTaskPool::get().spawn(async move {
-        let Some(chunk) = snapshot.get_chunk(position) else {
-            return ChunkMeshData::default();
-        };
-        ChunkMesher::build(chunk, &snapshot)
-    });
-
-    pending.0.push((position, signature, task));
+/// Adds or replaces a queued request, keeping at most one queued signature per chunk.
+fn queue_mesh_request(
+    queued: &mut Vec<(ChunkPosition, [bool; 7])>,
+    position: ChunkPosition,
+    signature: [bool; 7],
+) {
+    if let Some((_, queued_signature)) = queued
+        .iter_mut()
+        .find(|(queued_position, _)| *queued_position == position)
+    {
+        *queued_signature = signature;
+    } else {
+        queued.push((position, signature));
+    }
 }
 
 /// A result is valid only while the same seven-chunk neighborhood is still loaded.
@@ -351,7 +359,7 @@ fn neighborhood_signature(chunks: &ChunkManager, position: ChunkPosition) -> [bo
     ]
 }
 
-/// Installs completed meshes on the main thread after rejecting stale neighborhood snapshots.
+/// Installs completed meshes, discards stale requests, and fills the bounded worker queue.
 fn collect_generated_meshes(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -364,7 +372,7 @@ fn collect_generated_meshes(
     let desired = &streaming_state.desired;
 
     let mut completed = Vec::new();
-    pending.0.retain_mut(|(position, signature, task)| {
+    pending.active.retain_mut(|(position, signature, task)| {
         if let Some(mesh_data) = future::block_on(future::poll_once(task)) {
             completed.push((*position, *signature, mesh_data));
             false
@@ -394,8 +402,7 @@ fn collect_generated_meshes(
 
         let mesh_handle = meshes.add(build_chunk_mesh(&mesh_data));
         if let Some(entity) = existing_entity {
-            // Replace the mesh on the existing entity. The old mesh stays visible
-            // until this command is applied, avoiding a black/empty frame.
+            // Keep the old mesh visible until this replacement is installed.
             commands.entity(entity).insert(Mesh3d(mesh_handle));
         } else {
             commands.spawn((
@@ -405,6 +412,52 @@ fn collect_generated_meshes(
                 ChunkRenderTag(position),
             ));
         }
+    }
+
+    // Queued requests are cheap metadata only. Drop entries whose center chunk
+    // disappeared or whose neighborhood changed before a worker was available.
+    pending.queued.retain(|(position, signature)| {
+        desired.contains(position)
+            && chunks.get_chunk(*position).is_some()
+            && neighborhood_signature(&chunks, *position) == *signature
+    });
+    pending.queued.sort_by_key(|(position, _)| {
+        horizontal_chunk_distance_squared(
+            *position,
+            streaming_state.center_x,
+            streaming_state.center_z,
+        )
+    });
+
+    // Snapshot only when a worker slot is available, avoiding copies for requests
+    // that may become stale while waiting in the queue.
+    while pending.active.len() < MAX_ACTIVE_CHUNK_MESH_TASKS {
+        let Some((position, signature)) = pending.queued.first().copied() else {
+            break;
+        };
+        pending.queued.remove(0);
+
+        if !desired.contains(&position)
+            || chunks.get_chunk(position).is_none()
+            || neighborhood_signature(&chunks, position) != signature
+        {
+            continue;
+        }
+
+        if pending.active.iter().any(|(active_position, active_signature, _)| {
+            *active_position == position && *active_signature == signature
+        }) {
+            continue;
+        }
+
+        let snapshot = chunks.clone_neighborhood(position);
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            let Some(chunk) = snapshot.get_chunk(position) else {
+                return ChunkMeshData::default();
+            };
+            ChunkMesher::build(chunk, &snapshot)
+        });
+        pending.active.push((position, signature, task));
     }
 }
 
@@ -472,6 +525,33 @@ mod tests {
         assert_eq!(positions[0], ChunkPosition::new(0, 4, 0));
         assert_eq!(positions[1], ChunkPosition::new(-1, 0, 0));
         assert_eq!(positions[2], ChunkPosition::new(0, 0, 1));
+    }
+
+    #[test]
+    fn mesh_queue_replaces_an_outdated_request_for_the_same_chunk() {
+        let position = ChunkPosition::new(1, 2, 3);
+        let first = [true, false, false, false, false, false, false];
+        let second = [true, true, false, false, false, false, false];
+        let mut queued = Vec::new();
+
+        queue_mesh_request(&mut queued, position, first);
+        queue_mesh_request(&mut queued, position, second);
+
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0], (position, second));
+    }
+
+    #[test]
+    fn mesh_queue_keeps_requests_for_different_chunks() {
+        let first_position = ChunkPosition::new(0, 0, 0);
+        let second_position = ChunkPosition::new(1, 0, 0);
+        let signature = [true, false, false, false, false, false, false];
+        let mut queued = Vec::new();
+
+        queue_mesh_request(&mut queued, first_position, signature);
+        queue_mesh_request(&mut queued, second_position, signature);
+
+        assert_eq!(queued.len(), 2);
     }
 
     #[test]
