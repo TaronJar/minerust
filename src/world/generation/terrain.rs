@@ -6,10 +6,19 @@ pub const BASE_TERRAIN_HEIGHT: i32 = 48;
 /// Maximum terrain elevation offset from the baseline.
 pub const TERRAIN_HEIGHT_AMPLITUDE: i32 = 24;
 
+/// Broad surface biomes used by terrain and vegetation generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Biome {
+    Plains,
+    Forest,
+    Desert,
+}
+
 /// Converts deterministic noise samples into terrain surface elevations.
 pub struct TerrainGenerator {
     noise: NoiseGenerator,
     forest_noise: NoiseGenerator,
+    temperature_noise: NoiseGenerator,
 }
 
 impl TerrainGenerator {
@@ -17,7 +26,8 @@ impl TerrainGenerator {
     pub fn new(seed: i32) -> Self {
         Self {
             noise: NoiseGenerator::new(seed, 0.008),
-            forest_noise: NoiseGenerator::new(seed.wrapping_add(7919), 0.018),
+            forest_noise: NoiseGenerator::new(seed.wrapping_add(7919), 0.006),
+            temperature_noise: NoiseGenerator::new(seed.wrapping_add(15401), 0.0035),
         }
     }
 
@@ -25,6 +35,20 @@ impl TerrainGenerator {
     /// Positive values form broad woodland regions; negative values are open terrain.
     pub fn forest_density_at(&self, x: i64, z: i64) -> f32 {
         self.forest_noise.sample_2d(x, z)
+    }
+
+    /// Classifies a world position using broad temperature and moisture regions.
+    pub fn biome_at(&self, x: i64, z: i64) -> Biome {
+        let temperature = self.temperature_noise.sample_2d(x, z);
+        let moisture = self.forest_noise.sample_2d(x, z);
+
+        if temperature > 0.22 {
+            Biome::Desert
+        } else if moisture > -0.12 {
+            Biome::Forest
+        } else {
+            Biome::Plains
+        }
     }
 
     /// Returns the surface Y coordinate at the given world X/Z position.
@@ -62,6 +86,27 @@ mod tests {
                 assert!((minimum..=maximum).contains(&height));
             }
         }
+    }
+
+    #[test]
+    fn biome_generation_is_deterministic_and_contains_multiple_regions() {
+        let first = TerrainGenerator::new(1234);
+        let second = TerrainGenerator::new(1234);
+        let mut found = [false; 3];
+
+        for x in (-2048..=2048).step_by(16) {
+            for z in (-2048..=2048).step_by(16) {
+                let biome = first.biome_at(x, z);
+                assert_eq!(biome, second.biome_at(x, z));
+                found[match biome {
+                    Biome::Plains => 0,
+                    Biome::Forest => 1,
+                    Biome::Desert => 2,
+                }] = true;
+            }
+        }
+
+        assert!(found.into_iter().filter(|found| *found).count() >= 2);
     }
 
     #[test]
