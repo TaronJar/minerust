@@ -10,7 +10,7 @@ use crate::world::{
 
 /// Converts one chunk's CPU-side geometry into a chunk-local Bevy mesh.
 /// The chunk's world position is applied by its entity Transform.
-pub fn build_chunk_mesh(data: &ChunkMeshData) -> Mesh {
+pub fn build_chunk_mesh(data: ChunkMeshData) -> Mesh {
     let mut uvs = Vec::with_capacity(data.positions.len());
     let mut colors = Vec::with_capacity(data.positions.len());
 
@@ -33,9 +33,9 @@ pub fn build_chunk_mesh(data: &ChunkMeshData) -> Mesh {
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     )
-    .with_inserted_indices(Indices::U32(data.indices.clone()))
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.positions.clone())
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, data.normals.clone())
+    .with_inserted_indices(Indices::U32(data.indices))
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, data.normals)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
