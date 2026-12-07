@@ -3,8 +3,8 @@ use super::NoiseGenerator;
 /// Baseline terrain elevation in blocks.
 pub const BASE_TERRAIN_HEIGHT: i32 = 48;
 
-/// Maximum terrain elevation offset from the baseline.
-pub const TERRAIN_HEIGHT_AMPLITUDE: i32 = 24;
+/// Maximum intended elevation offset from the baseline.
+pub const TERRAIN_HEIGHT_AMPLITUDE: i32 = 16;
 
 /// Broad surface biomes used by terrain and vegetation generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,7 +16,8 @@ pub enum Biome {
 
 /// Converts deterministic noise samples into terrain surface elevations.
 pub struct TerrainGenerator {
-    noise: NoiseGenerator,
+    terrain_noise: NoiseGenerator,
+    detail_noise: NoiseGenerator,
     forest_noise: NoiseGenerator,
     temperature_noise: NoiseGenerator,
 }
@@ -25,7 +26,8 @@ impl TerrainGenerator {
     /// Creates a terrain generator for the supplied world seed.
     pub fn new(seed: i32) -> Self {
         Self {
-            noise: NoiseGenerator::new(seed, 0.008),
+            terrain_noise: NoiseGenerator::new(seed, 0.0025),
+            detail_noise: NoiseGenerator::new(seed.wrapping_add(31337), 0.008),
             forest_noise: NoiseGenerator::new(seed.wrapping_add(7919), 0.006),
             temperature_noise: NoiseGenerator::new(seed.wrapping_add(15401), 0.0035),
         }
@@ -52,9 +54,19 @@ impl TerrainGenerator {
     }
 
     /// Returns the surface Y coordinate at the given world X/Z position.
+    ///
+    /// Plains and deserts stay mostly level. Forests get broader, softer hills.
+    /// A low-amplitude detail layer prevents perfectly artificial flat surfaces.
     pub fn height_at(&self, x: i64, z: i64) -> i32 {
-        let offset = self.noise.sample_2d(x, z) * TERRAIN_HEIGHT_AMPLITUDE as f32;
-        BASE_TERRAIN_HEIGHT + offset.round() as i32
+        let broad_amplitude = match self.biome_at(x, z) {
+            Biome::Plains => 5.0,
+            Biome::Forest => 13.0,
+            Biome::Desert => 4.0,
+        };
+        let broad = self.terrain_noise.sample_2d(x, z) * broad_amplitude;
+        let detail = self.detail_noise.sample_2d(x, z) * 1.5;
+
+        BASE_TERRAIN_HEIGHT + (broad + detail).round() as i32
     }
 }
 
