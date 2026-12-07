@@ -533,7 +533,7 @@ fn collect_generated_meshes(
         let snapshot = chunks.clone_neighborhood(position);
         let task = AsyncComputeTaskPool::get().spawn(async move {
             let Some(chunk) = snapshot.get_chunk(position) else {
-                return ChunkMeshData::default();
+                return (ChunkMeshData::default(), ChunkMeshData::default());
             };
             (
                 ChunkMesher::build(chunk, &snapshot),
