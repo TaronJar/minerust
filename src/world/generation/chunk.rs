@@ -87,7 +87,7 @@ mod tests {
                 ));
                 let local_y = surface - origin_y;
 
-                if ((DIRT_DEPTH + 1)..CHUNK_SIZE as i64).contains(&local_y) {
+                if ((DIRT_DEPTH + 1)..(CHUNK_SIZE as i64 - 1)).contains(&local_y) {
                     return (
                         chunk,
                         LocalBlockPosition::new(x, local_y as usize, z),
@@ -151,6 +151,8 @@ mod tests {
         let origin_y = i64::from(position.y) * CHUNK_SIZE as i64;
         let origin_z = i64::from(position.z) * CHUNK_SIZE as i64;
 
+        let mut surface_blocks_found = 0;
+
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
                 let surface = i64::from(generator.terrain.height_at(
@@ -160,6 +162,7 @@ mod tests {
                 let local_y = surface - origin_y;
 
                 if (0..CHUNK_SIZE as i64).contains(&local_y) {
+                    surface_blocks_found += 1;
                     assert_eq!(
                         chunk.get_block(LocalBlockPosition::new(x, local_y as usize, z)),
                         Some(BlockId::Grass)
@@ -167,5 +170,7 @@ mod tests {
                 }
             }
         }
+
+        assert!(surface_blocks_found > 0, "negative chunk should contain terrain surface");
     }
 }
