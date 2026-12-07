@@ -1,41 +1,85 @@
 use bevy::prelude::*;
 
+use crate::{
+    renderer::build_world_mesh,
+    world::{
+        chunk::{ChunkManager, ChunkPosition},
+        generation::ChunkGenerator,
+        meshing::ChunkMesher,
+    },
+};
+
 pub struct ScenePlugin;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_scene.spawn());
+        app.add_systems(Startup, setup_scene);
     }
 }
 
-fn setup_scene() -> impl SceneList {
-    bsn_list! {
-        // Ground reference
-        #Ground
-        Mesh3d(asset_value(Plane3d::default().mesh().size(12.0, 12.0)))
-        MeshMaterial3d::<StandardMaterial>(asset_value(Color::srgb(0.24, 0.27, 0.29)))
+fn setup_scene(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    const WORLD_SEED: i32 = 12345;
+    const HORIZONTAL_CHUNK_RADIUS: i32 = 1;
+    const VERTICAL_CHUNK_COUNT: i32 = 5;
 
-        --
+    let generator = ChunkGenerator::new(WORLD_SEED);
+    let mut chunk_manager = ChunkManager::new();
+    let mut chunk_positions = Vec::new();
 
-        // Temporary test cube
-        #TestCube
-        Mesh3d(asset_value(Cuboid::new(1.0, 1.0, 1.0)))
-        MeshMaterial3d::<StandardMaterial>(asset_value(Color::srgb(0.25, 0.72, 0.38)))
-        Transform::from_xyz(0.0, 0.5, 0.0)
-
-        --
-
-        // Lighting
-        PointLight {
-            shadow_maps_enabled: true,
-            ..PointLight::default()
+    // Generate a small 3x3 column of chunks, five chunks high.
+    // All chunks are inserted before meshing so shared boundary faces are culled.
+    for chunk_y in 0..VERTICAL_CHUNK_COUNT {
+        for chunk_z in -HORIZONTAL_CHUNK_RADIUS..=HORIZONTAL_CHUNK_RADIUS {
+            for chunk_x in -HORIZONTAL_CHUNK_RADIUS..=HORIZONTAL_CHUNK_RADIUS {
+                let position = ChunkPosition::new(chunk_x, chunk_y, chunk_z);
+                let chunk = generator.generate_chunk(position);
+                chunk_manager.insert_chunk(chunk);
+                chunk_positions.push(position);
+            }
         }
-        Transform::from_xyz(4.0, 8.0, 4.0)
-
-        --
-
-        // Camera
-        Camera3d
-        Transform::from_xyz(5.0, 5.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y)
     }
+
+    let chunk_meshes: Vec<_> = chunk_positions
+        .iter()
+        .filter_map(|position| {
+            let chunk = chunk_manager.get_chunk(*position)?;
+            Some((*position, ChunkMesher::build(chunk, &chunk_manager)))
+        })
+        .collect();
+
+    let world_mesh = build_world_mesh(&chunk_meshes);
+    let mesh_handle = meshes.add(world_mesh);
+    let material_handle = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        perceptual_roughness: 1.0,
+        ..StandardMaterial::default()
+    });
+
+    commands.spawn((
+        Mesh3d(mesh_handle),
+        MeshMaterial3d(material_handle),
+        Transform::default(),
+    ));
+
+    // Lighting
+    commands.spawn((
+        PointLight {
+            intensity: 2_500_000.0,
+            range: 180.0,
+            shadows_enabled: true,
+            ..PointLight::default()
+        },
+        Transform::from_xyz(25.0, 75.0, 25.0),
+    ));
+
+    // Camera
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(58.0, 58.0, 68.0)
+            .looking_at(Vec3::new(8.0, 32.0, 8.0), Vec3::Y),
+    ));
 }
