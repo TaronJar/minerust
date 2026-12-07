@@ -34,15 +34,19 @@ impl ChunkMesher {
         let chunk_position = chunk.position();
         let size = CHUNK_SIZE;
 
-        // Each axis has two face directions. A 2D mask is built for every slice,
-        // then equal adjacent entries are merged into one rectangle.
+        // Reuse one mask for every slice and face direction instead of
+        // allocating a fresh buffer up to 192 times per chunk.
+        let mut mask = vec![None; size * size];
+
+        // Each axis has two face directions. Equal adjacent entries are merged
+        // into one rectangle.
         for axis in AXES {
             let u_axis = (axis + 1) % 3;
             let v_axis = (axis + 2) % 3;
 
             for slice in 0..size {
                 for positive in [false, true] {
-                    let mut mask = vec![None; size * size];
+                    mask.fill(None);
 
                     for v in 0..size {
                         for u in 0..size {
