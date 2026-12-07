@@ -9,6 +9,7 @@ pub const TERRAIN_HEIGHT_AMPLITUDE: i32 = 24;
 /// Converts deterministic noise samples into terrain surface elevations.
 pub struct TerrainGenerator {
     noise: NoiseGenerator,
+    forest_noise: NoiseGenerator,
 }
 
 impl TerrainGenerator {
@@ -16,7 +17,14 @@ impl TerrainGenerator {
     pub fn new(seed: i32) -> Self {
         Self {
             noise: NoiseGenerator::new(seed, 0.008),
+            forest_noise: NoiseGenerator::new(seed.wrapping_add(7919), 0.018),
         }
+    }
+
+    /// Returns the forest density at the given world X/Z position.
+    /// Positive values form broad woodland regions; negative values are open terrain.
+    pub fn forest_density_at(&self, x: i64, z: i64) -> f32 {
+        self.forest_noise.sample_2d(x, z)
     }
 
     /// Returns the surface Y coordinate at the given world X/Z position.
