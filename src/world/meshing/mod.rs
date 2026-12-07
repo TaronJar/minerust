@@ -1,6 +1,6 @@
 use crate::world::{
     block::{get_definition, BlockId, BlockRenderType},
-    chunk::{Chunk, ChunkManager, ChunkPosition, LocalBlockPosition, CHUNK_SIZE},
+    chunk::{Chunk, ChunkManager, LocalBlockPosition, CHUNK_SIZE},
 };
 
 /// CPU-side geometry generated from visible chunk surfaces.
@@ -297,6 +297,7 @@ impl WaterMesher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::chunk::ChunkPosition;
 
     fn add_block(
         manager: &mut ChunkManager,
