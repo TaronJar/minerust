@@ -114,7 +114,7 @@ mod tests {
         let mut original = Chunk::new(position);
         original.set_block(local, BlockId::Stone).unwrap();
 
-        let mut snapshot = original.clone();
+        let snapshot = original.clone();
         assert!(Arc::ptr_eq(&original.blocks, &snapshot.blocks));
 
         original.set_block(local, BlockId::Dirt).unwrap();
