@@ -64,6 +64,20 @@ const DEFINITIONS: [BlockDefinition; BlockId::COUNT] = [
         is_replaceable: true,
         render_type: BlockRenderType::Transparent,
     },
+    BlockDefinition {
+        id: BlockId::OakLog,
+        name: "Oak Log",
+        is_solid: true,
+        is_replaceable: false,
+        render_type: BlockRenderType::Opaque,
+    },
+    BlockDefinition {
+        id: BlockId::OakLeaves,
+        name: "Oak Leaves",
+        is_solid: true,
+        is_replaceable: false,
+        render_type: BlockRenderType::Opaque,
+    },
 ];
 
 pub(super) const fn get(block: BlockId) -> &'static BlockDefinition {
@@ -101,7 +115,7 @@ mod tests {
 
     #[test]
     fn terrain_blocks_are_solid_and_opaque() {
-        for block in [BlockId::Grass, BlockId::Dirt, BlockId::Stone, BlockId::Sand] {
+        for block in [BlockId::Grass, BlockId::Dirt, BlockId::Stone, BlockId::Sand, BlockId::OakLog, BlockId::OakLeaves] {
             let definition = get(block);
 
             assert!(definition.is_solid);
