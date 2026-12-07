@@ -65,6 +65,7 @@ impl ChunkGenerator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::chunk::LocalBlockPosition;
 
     fn find_surface_in_chunk(
         generator: &ChunkGenerator,
