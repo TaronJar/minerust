@@ -299,7 +299,7 @@ mod tests {
         let position = ChunkPosition::default();
         let mut chunks = ChunkManager::new();
         add_block(&mut chunks, position, LocalBlockPosition::new(1, 1, 1), BlockId::Stone);
-        add_block(&mut chunks, position, LocalBlockPosition::new(2, 1, 1), BlockId::Dirt);
+        add_block(&mut chunks, position, LocalBlockPosition::new(2, 1, 1), BlockId::Stone);
         let chunk = chunks.get_chunk(position).unwrap();
 
         let mesh = ChunkMesher::build(chunk, &chunks);
@@ -343,6 +343,7 @@ mod tests {
 
         let mesh = ChunkMesher::build(chunk, &chunks);
 
+        assert_eq!(mesh.face_count(), 10);
         assert!(mesh.face_block_ids.contains(&BlockId::Stone));
         assert!(mesh.face_block_ids.contains(&BlockId::Dirt));
     }
