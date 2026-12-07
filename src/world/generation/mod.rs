@@ -4,4 +4,4 @@ mod terrain;
 
 pub use chunk::{ChunkGenerator, DIRT_DEPTH, SEA_LEVEL};
 pub use noise::NoiseGenerator;
-pub use terrain::TerrainGenerator;
+pub use terrain::{Biome, TerrainGenerator};
