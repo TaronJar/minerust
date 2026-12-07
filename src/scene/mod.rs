@@ -15,6 +15,7 @@ use crate::{
 const WORLD_SEED: i32 = 12345;
 const HORIZONTAL_CHUNK_RADIUS: i32 = 1;
 const VERTICAL_CHUNK_COUNT: i32 = 5;
+const MAX_ACTIVE_CHUNK_GENERATION_TASKS: usize = 4;
 const PLAYER_SPAWN_X: f32 = 8.0;
 const PLAYER_SPAWN_Z: f32 = 8.0;
 
@@ -39,7 +40,10 @@ struct ChunkStreamingState {
 }
 
 #[derive(Resource, Default)]
-struct PendingChunkTasks(Vec<(ChunkPosition, Task<crate::world::chunk::Chunk>)>);
+struct PendingChunkTasks {
+    active: Vec<(ChunkPosition, Task<crate::world::chunk::Chunk>)>,
+    queued: Vec<ChunkPosition>,
+}
 
 #[derive(Resource, Default)]
 struct PendingChunkMeshTasks(
@@ -212,16 +216,12 @@ fn update_chunk_streaming(
         add_chunk_and_neighbors(&mut affected, position);
     }
 
-    let pending_positions: HashSet<_> = pending.0.iter().map(|(position, _)| *position).collect();
     for position in to_load {
-        if pending_positions.contains(&position) {
-            continue;
+        if !pending.queued.contains(&position)
+            && !pending.active.iter().any(|(active, _)| *active == position)
+        {
+            pending.queued.push(position);
         }
-        let seed = settings.world_seed;
-        let task = AsyncComputeTaskPool::get().spawn(async move {
-            ChunkGenerator::new(seed).generate_chunk(position)
-        });
-        pending.0.push((position, task));
     }
 
     // Keep existing neighbor meshes visible while replacement meshes are built.
@@ -245,7 +245,7 @@ fn collect_generated_chunks(
     let desired = &streaming_state.desired;
 
     let mut completed = Vec::new();
-    pending.0.retain_mut(|(position, task)| {
+    pending.active.retain_mut(|(position, task)| {
         if let Some(chunk) = future::block_on(future::poll_once(task)) {
             completed.push((*position, chunk));
             false
@@ -254,9 +254,11 @@ fn collect_generated_chunks(
         }
     });
 
-    if completed.is_empty() {
-        return;
-    }
+    // Drop queued requests that are no longer inside the player's desired area.
+    pending.queued.retain(|position| desired.contains(position));
+    pending.queued.sort_by_key(|position| {
+        horizontal_chunk_distance_squared(*position, streaming_state.center_x, streaming_state.center_z)
+    });
 
     let mut affected = HashSet::new();
     for (position, chunk) in completed {
@@ -277,6 +279,22 @@ fn collect_generated_chunks(
 
     for position in affected {
         spawn_chunk_mesh_task(position, &chunks, &mut pending_meshes);
+    }
+
+    // Keep only four generation jobs active; nearest queued chunks go first.
+    while pending.active.len() < MAX_ACTIVE_CHUNK_GENERATION_TASKS {
+        let Some(position) = pending.queued.first().copied() else {
+            break;
+        };
+        pending.queued.remove(0);
+        if !desired.contains(&position) || chunks.get_chunk(position).is_some() {
+            continue;
+        }
+        let seed = settings.world_seed;
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            ChunkGenerator::new(seed).generate_chunk(position)
+        });
+        pending.active.push((position, task));
     }
 }
 
@@ -396,6 +414,12 @@ fn collect_generated_meshes(
     }
 }
 
+fn horizontal_chunk_distance_squared(position: ChunkPosition, center_x: i32, center_z: i32) -> i64 {
+    let dx = i64::from(position.x) - i64::from(center_x);
+    let dz = i64::from(position.z) - i64::from(center_z);
+    dx * dx + dz * dz
+}
+
 fn desired_chunk_positions(
     center_x: i32,
     center_z: i32,
@@ -439,6 +463,22 @@ fn chunk_world_position(position: ChunkPosition) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generation_queue_prioritizes_nearest_horizontal_chunks() {
+        let mut positions = vec![
+            ChunkPosition::new(2, 0, 0),
+            ChunkPosition::new(0, 4, 0),
+            ChunkPosition::new(-1, 0, 0),
+            ChunkPosition::new(0, 0, 1),
+        ];
+
+        positions.sort_by_key(|position| horizontal_chunk_distance_squared(*position, 0, 0));
+
+        assert_eq!(positions[0], ChunkPosition::new(0, 4, 0));
+        assert_eq!(positions[1], ChunkPosition::new(-1, 0, 0));
+        assert_eq!(positions[2], ChunkPosition::new(0, 0, 1));
+    }
 
     #[test]
     fn desired_area_contains_three_by_three_columns_and_five_vertical_chunks() {
