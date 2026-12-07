@@ -20,7 +20,7 @@ impl TerrainGenerator {
     }
 
     /// Returns the surface Y coordinate at the given world X/Z position.
-    pub fn height_at(&self, x: i32, z: i32) -> i32 {
+    pub fn height_at(&self, x: i64, z: i64) -> i32 {
         let offset = self.noise.sample_2d(x, z) * TERRAIN_HEIGHT_AMPLITUDE as f32;
         BASE_TERRAIN_HEIGHT + offset.round() as i32
     }
