@@ -30,6 +30,17 @@ impl Chunk {
         self.position
     }
 
+    /// Creates a chunk from a complete block array without per-block bounds checks.
+    pub(crate) fn from_blocks(
+        position: ChunkPosition,
+        blocks: [BlockId; CHUNK_VOLUME],
+    ) -> Self {
+        Self {
+            position,
+            blocks: Arc::new(blocks),
+        }
+    }
+
     /// Returns a block if the local position is inside this chunk.
     pub fn get_block(&self, position: LocalBlockPosition) -> Option<BlockId> {
         let index = Self::index(position)?;
