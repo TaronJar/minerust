@@ -85,6 +85,8 @@ fn setup_scene(
         settings.vertical_chunk_count,
     );
 
+    let initial_desired = initial_positions.iter().copied().collect();
+
     // Generate the initial area before meshing so shared boundary faces are culled.
     for position in &initial_positions {
         chunk_manager.insert_chunk(generator.generate_chunk(*position));
@@ -118,7 +120,7 @@ fn setup_scene(
     commands.insert_resource(ChunkStreamingState {
         center_x: 0,
         center_z: 0,
-        desired: initial_positions.into_iter().collect(),
+        desired: initial_desired,
     });
     commands.insert_resource(settings);
     commands.insert_resource(ChunkMaterial(material_handle));
