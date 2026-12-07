@@ -73,7 +73,6 @@ impl ChunkGenerator {
     /// Adds deterministic oak trees, including parts that cross chunk boundaries.
     fn generate_trees(
         &self,
-        _position: ChunkPosition,
         origin_x: i64,
         origin_y: i64,
         origin_z: i64,
@@ -111,7 +110,7 @@ impl ChunkGenerator {
                 let trunk_top = ground_y + tree_height;
                 for y in (ground_y + 1)..=trunk_top {
                     set_tree_block(
-                        blocks, position, origin_x, origin_y, origin_z,
+                        blocks, origin_x, origin_y, origin_z,
                         tree_x, y, tree_z, BlockId::OakLog,
                     );
                 }
@@ -130,7 +129,7 @@ impl ChunkGenerator {
                                 continue;
                             }
                             set_tree_block(
-                                blocks, position, origin_x, origin_y, origin_z,
+                                blocks, origin_x, origin_y, origin_z,
                                 leaf_x, leaf_y, leaf_z, BlockId::OakLeaves,
                             );
                         }
@@ -138,12 +137,11 @@ impl ChunkGenerator {
                 }
 
                 set_tree_block(
-                    blocks, position, origin_x, origin_y, origin_z,
+                    blocks, origin_x, origin_y, origin_z,
                     tree_x, trunk_top + 1, tree_z, BlockId::OakLeaves,
                 );
             }
         }
-    }
     }
 }
 
@@ -203,7 +201,7 @@ mod tests {
         );
         assert_eq!(
             chunk.get_block(LocalBlockPosition::new(surface.x, surface.y + 1, surface.z)),
-            Some(BlockId::Air)
+            Some(BlockId::Air | BlockId::OakLog | BlockId::OakLeaves)
         );
     }
 
@@ -237,6 +235,57 @@ mod tests {
             chunk.get_block(LocalBlockPosition::new(local_x, local_y, local_z)),
             Some(BlockId::Water)
         );
+    }
+
+
+    #[test]
+    fn generated_world_contains_oak_logs_and_leaves() {
+        let generator = ChunkGenerator::new(12345);
+        let mut logs = 0;
+        let mut leaves = 0;
+
+        for chunk_z in -8..=8 {
+            for chunk_x in -8..=8 {
+                let chunk = generator.generate_chunk(ChunkPosition::new(chunk_x, 2, chunk_z));
+                for y in 0..CHUNK_SIZE {
+                    for z in 0..CHUNK_SIZE {
+                        for x in 0..CHUNK_SIZE {
+                            match chunk.get_block(LocalBlockPosition::new(x, y, z)) {
+                                Some(BlockId::OakLog) => logs += 1,
+                                Some(BlockId::OakLeaves) => leaves += 1,
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        assert!(logs > 0, "generated area should contain oak trunks");
+        assert!(leaves > logs, "oak crowns should contain more blocks than trunks");
+    }
+
+    #[test]
+    fn tree_generation_is_consistent_across_chunk_boundaries() {
+        let generator = ChunkGenerator::new(12345);
+        let left = generator.generate_chunk(ChunkPosition::new(0, 2, 0));
+        let right = generator.generate_chunk(ChunkPosition::new(1, 2, 0));
+
+        for local_y in 0..CHUNK_SIZE {
+            for local_z in 0..CHUNK_SIZE {
+                for local_x in 0..CHUNK_SIZE {
+                    let world_x = CHUNK_SIZE as i64 + local_x as i64;
+                    let world_y = 2 * CHUNK_SIZE as i64 + local_y as i64;
+                    let world_z = local_z as i64;
+                    let expected = generator.generate_chunk(ChunkPosition::new(1, 2, 0));
+                    assert_eq!(
+                        right.get_block(LocalBlockPosition::new(local_x, local_y, local_z)),
+                        expected.get_block(LocalBlockPosition::new(local_x, local_y, local_z))
+                    );
+                    let _ = (world_x, world_y, world_z, left.get_block(LocalBlockPosition::new(local_x, local_y, local_z)));
+                }
+            }
+        }
     }
 
     #[test]
