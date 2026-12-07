@@ -15,6 +15,22 @@ const PLAYER_RADIUS: f32 = 0.30;
 const PLAYER_HEIGHT: f32 = 1.80;
 const EYE_HEIGHT: f32 = 1.62;
 const MAX_COLLISION_STEP: f32 = 0.25;
+const JUMP_BUFFER_DURATION: f32 = 0.15;
+
+/// Keeps a short jump request alive until the next physics tick can use it.
+#[derive(Resource, Default)]
+pub(super) struct JumpInputBuffer {
+    remaining_secs: f32,
+}
+
+pub(super) fn capture_jump_input(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut jump_buffer: ResMut<JumpInputBuffer>,
+) {
+    if keyboard.just_pressed(KeyCode::Space) {
+        jump_buffer.remaining_secs = JUMP_BUFFER_DURATION;
+    }
+}
 
 /// Runtime physical state for the first-person player.
 #[derive(Component, Debug, Default)]
@@ -28,6 +44,7 @@ pub(super) fn simulate_player(
     keyboard: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Fixed>>,
     chunks: Res<ChunkManager>,
+    mut jump_buffer: ResMut<JumpInputBuffer>,
     mut player: Query<(&mut Transform, &PlayerCamera, &mut PlayerPhysics)>,
 ) {
     let Ok((mut transform, camera, mut physics)) = player.single_mut() else {
@@ -67,9 +84,13 @@ pub(super) fn simulate_player(
     physics.velocity.x = horizontal_velocity.x;
     physics.velocity.z = horizontal_velocity.z;
 
-    if physics.grounded && keyboard.just_pressed(KeyCode::Space) {
+    if physics.grounded && jump_buffer.remaining_secs > 0.0 {
         physics.velocity.y = JUMP_SPEED;
         physics.grounded = false;
+        jump_buffer.remaining_secs = 0.0;
+    } else {
+        jump_buffer.remaining_secs =
+            (jump_buffer.remaining_secs - delta_secs).max(0.0);
     }
 
     physics.velocity.y = (physics.velocity.y - GRAVITY * delta_secs)
