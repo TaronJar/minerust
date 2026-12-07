@@ -3,10 +3,8 @@ use crate::world::{
     chunk::{Chunk, ChunkManager, ChunkPosition, LocalBlockPosition, CHUNK_SIZE},
 };
 
-/// CPU-side geometry generated from the visible faces of one chunk.
-///
-/// Positions are chunk-local. Each face contributes four vertices and six indices.
-/// Block IDs are stored once per face so a renderer can later select its material.
+/// CPU-side geometry generated from visible chunk surfaces.
+/// Adjacent coplanar faces with the same block ID are merged into rectangles.
 #[derive(Debug, Default, PartialEq)]
 pub struct ChunkMeshData {
     pub positions: Vec<[f32; 3]>,
@@ -25,87 +23,175 @@ impl ChunkMeshData {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Face {
-    neighbor: [i32; 3],
-    normal: [f32; 3],
-    corners: [[f32; 3]; 4],
-}
+const AXES: [usize; 3] = [0, 1, 2];
 
-const FACES: [Face; 6] = [
-    Face {
-        neighbor: [1, 0, 0],
-        normal: [1.0, 0.0, 0.0],
-        corners: [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0]],
-    },
-    Face {
-        neighbor: [-1, 0, 0],
-        normal: [-1.0, 0.0, 0.0],
-        corners: [[0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]],
-    },
-    Face {
-        neighbor: [0, 1, 0],
-        normal: [0.0, 1.0, 0.0],
-        corners: [[0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
-    },
-    Face {
-        neighbor: [0, -1, 0],
-        normal: [0.0, -1.0, 0.0],
-        corners: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
-    },
-    Face {
-        neighbor: [0, 0, 1],
-        normal: [0.0, 0.0, 1.0],
-        corners: [[1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]],
-    },
-    Face {
-        neighbor: [0, 0, -1],
-        normal: [0.0, 0.0, -1.0],
-        corners: [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
-    },
-];
-
-/// Generates visible opaque faces for a chunk.
-///
-/// Missing neighboring chunks are treated as empty space. When a neighboring chunk
-/// is loaded later, the affected chunks should be remeshed to remove shared faces.
+/// Greedy mesher for opaque block geometry.
 pub struct ChunkMesher;
 
 impl ChunkMesher {
     pub fn build(chunk: &Chunk, chunks: &ChunkManager) -> ChunkMeshData {
         let mut mesh = ChunkMeshData::default();
         let chunk_position = chunk.position();
+        let size = CHUNK_SIZE;
 
-        for y in 0..CHUNK_SIZE {
-            for z in 0..CHUNK_SIZE {
-                for x in 0..CHUNK_SIZE {
-                    let local = LocalBlockPosition::new(x, y, z);
-                    let Some(block) = chunk.get_block(local) else {
-                        continue;
-                    };
+        // Each axis has two face directions. A 2D mask is built for every slice,
+        // then equal adjacent entries are merged into one rectangle.
+        for axis in AXES {
+            let u_axis = (axis + 1) % 3;
+            let v_axis = (axis + 2) % 3;
 
-                    if get_definition(block).render_type != BlockRenderType::Opaque {
-                        continue;
-                    }
+            for slice in 0..size {
+                for positive in [false, true] {
+                    let mut mask = vec![None; size * size];
 
-                    for face in FACES {
-                        if Self::neighbor_occludes(
-                            chunk,
-                            chunks,
-                            chunk_position,
-                            local,
-                            face.neighbor,
-                        ) {
-                            continue;
+                    for v in 0..size {
+                        for u in 0..size {
+                            let mut local = [0usize; 3];
+                            local[axis] = slice;
+                            local[u_axis] = u;
+                            local[v_axis] = v;
+
+                            let local_position =
+                                LocalBlockPosition::new(local[0], local[1], local[2]);
+                            let Some(block) = chunk.get_block(local_position) else {
+                                continue;
+                            };
+
+                            if get_definition(block).render_type != BlockRenderType::Opaque {
+                                continue;
+                            }
+
+                            let mut offset = [0i32; 3];
+                            offset[axis] = if positive { 1 } else { -1 };
+
+                            if Self::neighbor_occludes(
+                                chunk,
+                                chunks,
+                                chunk_position,
+                                local_position,
+                                offset,
+                            ) {
+                                continue;
+                            }
+
+                            mask[v * size + u] = Some(block);
                         }
-
-                        Self::append_face(&mut mesh, block, local, face);
                     }
+
+                    Self::merge_mask(
+                        &mut mesh,
+                        &mut mask,
+                        axis,
+                        u_axis,
+                        v_axis,
+                        slice,
+                        positive,
+                    );
                 }
             }
         }
 
         mesh
+    }
+
+    fn merge_mask(
+        mesh: &mut ChunkMeshData,
+        mask: &mut [Option<BlockId>],
+        axis: usize,
+        u_axis: usize,
+        v_axis: usize,
+        slice: usize,
+        positive: bool,
+    ) {
+        let size = CHUNK_SIZE;
+
+        for v in 0..size {
+            let mut u = 0;
+            while u < size {
+                let index = v * size + u;
+                let Some(block) = mask[index] else {
+                    u += 1;
+                    continue;
+                };
+
+                let mut width = 1;
+                while u + width < size && mask[v * size + u + width] == Some(block) {
+                    width += 1;
+                }
+
+                let mut height = 1;
+                'height: while v + height < size {
+                    for offset_u in 0..width {
+                        if mask[(v + height) * size + u + offset_u] != Some(block) {
+                            break 'height;
+                        }
+                    }
+                    height += 1;
+                }
+
+                for offset_v in 0..height {
+                    for offset_u in 0..width {
+                        mask[(v + offset_v) * size + u + offset_u] = None;
+                    }
+                }
+
+                Self::append_rectangle(
+                    mesh, block, axis, u_axis, v_axis, slice, u, v, width, height, positive,
+                );
+                u += width;
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn append_rectangle(
+        mesh: &mut ChunkMeshData,
+        block: BlockId,
+        axis: usize,
+        u_axis: usize,
+        v_axis: usize,
+        slice: usize,
+        u: usize,
+        v: usize,
+        width: usize,
+        height: usize,
+        positive: bool,
+    ) {
+        let mut p00 = [0.0f32; 3];
+        p00[axis] = (slice + usize::from(positive)) as f32;
+        p00[u_axis] = u as f32;
+        p00[v_axis] = v as f32;
+
+        let mut p10 = p00;
+        p10[u_axis] += width as f32;
+
+        let mut p11 = p10;
+        p11[v_axis] += height as f32;
+
+        let mut p01 = p00;
+        p01[v_axis] += height as f32;
+
+        let corners = if positive {
+            [p00, p10, p11, p01]
+        } else {
+            [p00, p01, p11, p10]
+        };
+
+        let mut normal = [0.0; 3];
+        normal[axis] = if positive { 1.0 } else { -1.0 };
+
+        let base = mesh.positions.len() as u32;
+        mesh.positions.extend_from_slice(&corners);
+        mesh.normals.extend_from_slice(&[normal; 4]);
+        mesh.indices.extend_from_slice(&[
+            base,
+            base + 1,
+            base + 2,
+            base,
+            base + 2,
+            base + 3,
+        ]);
+        mesh.face_block_ids.push(block);
     }
 
     fn neighbor_occludes(
@@ -170,35 +256,6 @@ impl ChunkMesher {
             get_definition(block).render_type == BlockRenderType::Opaque
         })
     }
-
-    fn append_face(
-        mesh: &mut ChunkMeshData,
-        block: BlockId,
-        local: LocalBlockPosition,
-        face: Face,
-    ) {
-        let base = mesh.positions.len() as u32;
-        let origin = [local.x as f32, local.y as f32, local.z as f32];
-
-        for corner in face.corners {
-            mesh.positions.push([
-                origin[0] + corner[0],
-                origin[1] + corner[1],
-                origin[2] + corner[2],
-            ]);
-            mesh.normals.push(face.normal);
-        }
-
-        mesh.indices.extend_from_slice(&[
-            base,
-            base + 1,
-            base + 2,
-            base,
-            base + 2,
-            base + 3,
-        ]);
-        mesh.face_block_ids.push(block);
-    }
 }
 
 #[cfg(test)]
@@ -238,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn two_adjacent_opaque_blocks_hide_their_shared_faces() {
+    fn adjacent_blocks_merge_into_six_rectangular_faces() {
         let position = ChunkPosition::default();
         let mut chunks = ChunkManager::new();
         add_block(&mut chunks, position, LocalBlockPosition::new(1, 1, 1), BlockId::Stone);
@@ -247,11 +304,13 @@ mod tests {
 
         let mesh = ChunkMesher::build(chunk, &chunks);
 
-        assert_eq!(mesh.face_count(), 10);
+        assert_eq!(mesh.face_count(), 6);
+        assert_eq!(mesh.positions.len(), 24);
+        assert_eq!(mesh.indices.len(), 36);
     }
 
     #[test]
-    fn solid_two_by_two_by_two_cube_has_only_outer_faces() {
+    fn solid_two_by_two_by_two_cube_merges_to_six_faces() {
         let position = ChunkPosition::default();
         let mut chunks = ChunkManager::new();
 
@@ -271,11 +330,25 @@ mod tests {
         let chunk = chunks.get_chunk(position).unwrap();
         let mesh = ChunkMesher::build(chunk, &chunks);
 
-        assert_eq!(mesh.face_count(), 24);
+        assert_eq!(mesh.face_count(), 6);
     }
 
     #[test]
-    fn air_and_transparent_blocks_do_not_produce_opaque_mesh_faces() {
+    fn different_block_types_are_not_merged_together() {
+        let position = ChunkPosition::default();
+        let mut chunks = ChunkManager::new();
+        add_block(&mut chunks, position, LocalBlockPosition::new(1, 1, 1), BlockId::Stone);
+        add_block(&mut chunks, position, LocalBlockPosition::new(2, 1, 1), BlockId::Dirt);
+        let chunk = chunks.get_chunk(position).unwrap();
+
+        let mesh = ChunkMesher::build(chunk, &chunks);
+
+        assert!(mesh.face_block_ids.contains(&BlockId::Stone));
+        assert!(mesh.face_block_ids.contains(&BlockId::Dirt));
+    }
+
+    #[test]
+    fn transparent_blocks_do_not_produce_opaque_mesh_faces() {
         let position = ChunkPosition::default();
         let mut chunks = ChunkManager::new();
         add_block(&mut chunks, position, LocalBlockPosition::new(1, 1, 1), BlockId::Water);
