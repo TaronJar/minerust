@@ -11,6 +11,7 @@ pub const CHUNK_SIZE: usize = 16;
 pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
 
 /// Stores block IDs for one 16 × 16 × 16 section of the world.
+#[derive(Clone)]
 pub struct Chunk {
     position: ChunkPosition,
     blocks: Box<[BlockId; CHUNK_VOLUME]>,
