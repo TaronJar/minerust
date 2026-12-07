@@ -92,6 +92,7 @@ fn setup_scene(
     commands.spawn((
         Camera3d::default(),
         PlayerCamera::default(),
+        crate::player::PlayerPhysics::default(),
         AmbientLight {
             color: Color::WHITE,
             brightness: 8.0,
