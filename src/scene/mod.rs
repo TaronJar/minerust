@@ -11,7 +11,7 @@ use crate::{
     world::{
         chunk::{ChunkManager, ChunkPosition, CHUNK_SIZE},
         generation::{ChunkGenerator, TerrainGenerator},
-        meshing::{ChunkMeshData, ChunkMesher},
+        meshing::{ChunkMeshData, ChunkMesher, WaterMesher},
     },
 };
 
@@ -34,10 +34,22 @@ struct ChunkStreamingSettings {
 }
 
 #[derive(Resource)]
-struct ChunkMaterial(Handle<StandardMaterial>);
+struct ChunkMaterials {
+    opaque: Handle<StandardMaterial>,
+    water: Handle<StandardMaterial>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChunkRenderLayer {
+    Opaque,
+    Water,
+}
 
 #[derive(Component)]
-struct ChunkRenderTag(ChunkPosition);
+struct ChunkRenderTag {
+    position: ChunkPosition,
+    layer: ChunkRenderLayer,
+}
 
 #[derive(Component)]
 struct SunLight;
@@ -63,7 +75,7 @@ struct PendingChunkTasks {
 
 #[derive(Resource, Default)]
 struct PendingChunkMeshTasks {
-    active: Vec<(ChunkPosition, [bool; 7], Task<ChunkMeshData>)>,
+    active: Vec<(ChunkPosition, [bool; 7], Task<(ChunkMeshData, ChunkMeshData)>)>,
     queued: Vec<(ChunkPosition, [bool; 7])>,
 }
 
@@ -114,9 +126,15 @@ fn setup_scene(
         chunk_manager.insert_chunk(generator.generate_chunk(*position));
     }
 
-    let material_handle = materials.add(StandardMaterial {
+    let opaque_material = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 1.0,
+        ..StandardMaterial::default()
+    });
+    let water_material = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.12, 0.42, 0.78, 0.58),
+        perceptual_roughness: 0.18,
+        alpha_mode: AlphaMode::Blend,
         ..StandardMaterial::default()
     });
 
@@ -124,18 +142,32 @@ fn setup_scene(
         let Some(chunk) = chunk_manager.get_chunk(position) else {
             continue;
         };
-        let mesh_data = ChunkMesher::build(chunk, &chunk_manager);
-        if mesh_data.is_empty() {
-            continue;
+        let world_position = chunk_world_position(position);
+        let opaque_mesh = ChunkMesher::build(chunk, &chunk_manager);
+        if !opaque_mesh.is_empty() {
+            commands.spawn((
+                Mesh3d(meshes.add(build_chunk_mesh(opaque_mesh))),
+                MeshMaterial3d(opaque_material.clone()),
+                Transform::from_translation(world_position),
+                ChunkRenderTag {
+                    position,
+                    layer: ChunkRenderLayer::Opaque,
+                },
+            ));
         }
 
-        let world_position = chunk_world_position(position);
-        commands.spawn((
-            Mesh3d(meshes.add(build_chunk_mesh(mesh_data))),
-            MeshMaterial3d(material_handle.clone()),
-            Transform::from_translation(world_position),
-            ChunkRenderTag(position),
-        ));
+        let water_mesh = WaterMesher::build(chunk, &chunk_manager);
+        if !water_mesh.is_empty() {
+            commands.spawn((
+                Mesh3d(meshes.add(build_chunk_mesh(water_mesh))),
+                MeshMaterial3d(water_material.clone()),
+                Transform::from_translation(world_position),
+                ChunkRenderTag {
+                    position,
+                    layer: ChunkRenderLayer::Water,
+                },
+            ));
+        }
     }
 
     commands.insert_resource(chunk_manager);
@@ -145,7 +177,7 @@ fn setup_scene(
         desired: initial_desired,
     });
     commands.insert_resource(settings);
-    commands.insert_resource(ChunkMaterial(material_handle));
+    commands.insert_resource(ChunkMaterials { opaque: opaque_material, water: water_material });
 
     // Minecraft-like daytime sky: a clean blue background instead of
     // physically simulated atmospheric scattering.
@@ -264,7 +296,7 @@ fn update_chunk_streaming(
     for position in to_unload {
         chunks.remove_chunk(position);
         for (entity, render_tag) in &rendered_chunks {
-            if render_tag.0 == position {
+            if render_tag.position == position {
                 commands.entity(entity).despawn();
             }
         }
@@ -416,7 +448,7 @@ fn neighborhood_signature(chunks: &ChunkManager, position: ChunkPosition) -> [bo
 fn collect_generated_meshes(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    material: Res<ChunkMaterial>,
+    materials: Res<ChunkMaterials>,
     chunks: Res<ChunkManager>,
     streaming_state: Res<ChunkStreamingState>,
     mut pending: ResMut<PendingChunkMeshTasks>,
@@ -434,7 +466,7 @@ fn collect_generated_meshes(
         }
     });
 
-    for (position, signature, mesh_data) in completed {
+    for (position, signature, (opaque_mesh, water_mesh)) in completed {
         if !desired.contains(&position)
             || neighborhood_signature(&chunks, position) != signature
             || chunks.get_chunk(position).is_none()
@@ -442,29 +474,24 @@ fn collect_generated_meshes(
             continue;
         }
 
-        let existing_entity = rendered_chunks
-            .iter()
-            .find_map(|(entity, tag)| (tag.0 == position).then_some(entity));
-
-        if mesh_data.is_empty() {
-            if let Some(entity) = existing_entity {
-                commands.entity(entity).despawn();
-            }
-            continue;
-        }
-
-        let mesh_handle = meshes.add(build_chunk_mesh(mesh_data));
-        if let Some(entity) = existing_entity {
-            // Keep the old mesh visible until this replacement is installed.
-            commands.entity(entity).insert(Mesh3d(mesh_handle));
-        } else {
-            commands.spawn((
-                Mesh3d(mesh_handle),
-                MeshMaterial3d(material.0.clone()),
-                Transform::from_translation(chunk_world_position(position)),
-                ChunkRenderTag(position),
-            ));
-        }
+        install_chunk_layer(
+            &mut commands,
+            &mut meshes,
+            &rendered_chunks,
+            position,
+            ChunkRenderLayer::Opaque,
+            &materials.opaque,
+            opaque_mesh,
+        );
+        install_chunk_layer(
+            &mut commands,
+            &mut meshes,
+            &rendered_chunks,
+            position,
+            ChunkRenderLayer::Water,
+            &materials.water,
+            water_mesh,
+        );
     }
 
     // Queued requests are cheap metadata only. Drop entries whose center chunk
@@ -508,9 +535,46 @@ fn collect_generated_meshes(
             let Some(chunk) = snapshot.get_chunk(position) else {
                 return ChunkMeshData::default();
             };
-            ChunkMesher::build(chunk, &snapshot)
+            (
+                ChunkMesher::build(chunk, &snapshot),
+                WaterMesher::build(chunk, &snapshot),
+            )
         });
         pending.active.push((position, signature, task));
+    }
+}
+
+
+fn install_chunk_layer(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    rendered_chunks: &Query<(Entity, &ChunkRenderTag)>,
+    position: ChunkPosition,
+    layer: ChunkRenderLayer,
+    material: &Handle<StandardMaterial>,
+    mesh_data: ChunkMeshData,
+) {
+    let existing_entity = rendered_chunks.iter().find_map(|(entity, tag)| {
+        (tag.position == position && tag.layer == layer).then_some(entity)
+    });
+
+    if mesh_data.is_empty() {
+        if let Some(entity) = existing_entity {
+            commands.entity(entity).despawn();
+        }
+        return;
+    }
+
+    let mesh_handle = meshes.add(build_chunk_mesh(mesh_data));
+    if let Some(entity) = existing_entity {
+        commands.entity(entity).insert(Mesh3d(mesh_handle));
+    } else {
+        commands.spawn((
+            Mesh3d(mesh_handle),
+            MeshMaterial3d(material.clone()),
+            Transform::from_translation(chunk_world_position(position)),
+            ChunkRenderTag { position, layer },
+        ));
     }
 }
 
