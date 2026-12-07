@@ -16,7 +16,7 @@ impl NoiseGenerator {
     }
 
     /// Samples noise at world X/Z coordinates. The result is in the -1.0..=1.0 range.
-    pub fn sample_2d(&self, x: i32, z: i32) -> f32 {
+    pub fn sample_2d(&self, x: i64, z: i64) -> f32 {
         self.noise.get_noise_2d(x as f64, z as f64)
     }
 }
@@ -43,5 +43,13 @@ mod tests {
                 assert!((-1.0..=1.0).contains(&value));
             }
         }
+    }
+
+    #[test]
+    fn large_world_coordinates_can_be_sampled() {
+        let noise = NoiseGenerator::new(42, 0.01);
+        let value = noise.sample_2d(i64::from(i32::MAX) * 16, i64::from(i32::MIN) * 16);
+
+        assert!((-1.0..=1.0).contains(&value));
     }
 }
