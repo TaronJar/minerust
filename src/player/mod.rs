@@ -4,6 +4,7 @@ mod movement;
 use bevy::prelude::*;
 
 pub use controller::PlayerCamera;
+pub use movement::PlayerPhysics;
 
 pub struct PlayerPlugin;
 
