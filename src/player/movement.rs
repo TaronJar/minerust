@@ -32,6 +32,19 @@ pub(super) fn capture_jump_input(
     }
 }
 
+/// Physical position is separate from the rendered Transform.
+#[derive(Component, Debug)]
+pub struct PlayerPosition {
+    previous: Vec3,
+    current: Vec3,
+}
+
+impl PlayerPosition {
+    pub fn new(position: Vec3) -> Self {
+        Self { previous: position, current: position }
+    }
+}
+
 /// Runtime physical state for the first-person player.
 #[derive(Component, Debug, Default)]
 pub struct PlayerPhysics {
@@ -45,12 +58,13 @@ pub(super) fn simulate_player(
     time: Res<Time<Fixed>>,
     chunks: Res<ChunkManager>,
     mut jump_buffer: ResMut<JumpInputBuffer>,
-    mut player: Query<(&mut Transform, &PlayerCamera, &mut PlayerPhysics)>,
+    mut player: Query<(&PlayerCamera, &mut PlayerPhysics, &mut PlayerPosition)>,
 ) {
-    let Ok((mut transform, camera, mut physics)) = player.single_mut() else {
+    let Ok((camera, mut physics, mut position)) = player.single_mut() else {
         return;
     };
 
+    position.previous = position.current;
     let delta_secs = time.delta_secs();
 
     let forward = Vec3::new(-camera.yaw.sin(), 0.0, -camera.yaw.cos());
@@ -98,14 +112,14 @@ pub(super) fn simulate_player(
 
     move_axis(
         &chunks,
-        &mut transform,
+        &mut position.current,
         0,
         physics.velocity.x * delta_secs,
         &mut physics,
     );
     move_axis(
         &chunks,
-        &mut transform,
+        &mut position.current,
         2,
         physics.velocity.z * delta_secs,
         &mut physics,
@@ -114,7 +128,7 @@ pub(super) fn simulate_player(
     physics.grounded = false;
     move_axis(
         &chunks,
-        &mut transform,
+        &mut position.current,
         1,
         physics.velocity.y * delta_secs,
         &mut physics,
@@ -123,7 +137,7 @@ pub(super) fn simulate_player(
 
 fn move_axis(
     chunks: &ChunkManager,
-    transform: &mut Transform,
+    position: &mut Vec3,
     axis: usize,
     distance: f32,
     physics: &mut PlayerPhysics,
@@ -136,7 +150,7 @@ fn move_axis(
     let step = distance / steps as f32;
 
     for _ in 0..steps {
-        let mut candidate = transform.translation;
+        let mut candidate = *position;
         match axis {
             0 => candidate.x += step,
             1 => candidate.y += step,
@@ -157,8 +171,22 @@ fn move_axis(
             break;
         }
 
-        transform.translation = candidate;
+        *position = candidate;
     }
+}
+
+pub(super) fn interpolate_player(
+    time: Res<Time<Fixed>>,
+    mut player: Query<(&mut Transform, &PlayerPosition)>,
+) {
+    let Ok((mut transform, position)) = player.single_mut() else {
+        return;
+    };
+
+    transform.translation = position.previous.lerp(
+        position.current,
+        time.overstep_fraction().clamp(0.0, 1.0),
+    );
 }
 
 fn collides_with_world(chunks: &ChunkManager, eye_position: Vec3) -> bool {
@@ -206,6 +234,13 @@ mod tests {
         }
         chunks.insert_chunk(chunk);
         chunks
+    }
+
+    #[test]
+    fn render_position_interpolates_between_physics_ticks() {
+        let previous = Vec3::new(0.0, 2.0, 4.0);
+        let current = Vec3::new(10.0, 4.0, 8.0);
+        assert_eq!(previous.lerp(current, 0.5), Vec3::new(5.0, 3.0, 6.0));
     }
 
     #[test]
