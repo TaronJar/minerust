@@ -87,7 +87,7 @@ mod tests {
                 ));
                 let local_y = surface - origin_y;
 
-                if (DIRT_DEPTH..CHUNK_SIZE as i64).contains(&local_y) {
+                if ((DIRT_DEPTH + 1)..CHUNK_SIZE as i64).contains(&local_y) {
                     return (
                         chunk,
                         LocalBlockPosition::new(x, local_y as usize, z),
