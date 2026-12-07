@@ -2,9 +2,9 @@ use bevy::prelude::*;
 
 use crate::{
     player::{PlayerCamera, PlayerPhysics},
-    renderer::build_world_mesh,
+    renderer::build_chunk_mesh,
     world::{
-        chunk::{ChunkManager, ChunkPosition},
+        chunk::{ChunkManager, ChunkPosition, CHUNK_SIZE},
         generation::{ChunkGenerator, TerrainGenerator},
         meshing::ChunkMesher,
     },
@@ -34,7 +34,7 @@ fn setup_scene(
     let mut chunk_positions = Vec::new();
 
     // Generate a small 3x3 column of chunks, five chunks high.
-    // All chunks are inserted before meshing so shared boundary faces are culled.
+    // Insert every chunk before meshing so shared boundary faces are culled.
     for chunk_y in 0..VERTICAL_CHUNK_COUNT {
         for chunk_z in -HORIZONTAL_CHUNK_RADIUS..=HORIZONTAL_CHUNK_RADIUS {
             for chunk_x in -HORIZONTAL_CHUNK_RADIUS..=HORIZONTAL_CHUNK_RADIUS {
@@ -50,26 +50,36 @@ fn setup_scene(
         .iter()
         .filter_map(|position| {
             let chunk = chunk_manager.get_chunk(*position)?;
-            Some((*position, ChunkMesher::build(chunk, &chunk_manager)))
+            let mesh_data = ChunkMesher::build(chunk, &chunk_manager);
+            (!mesh_data.is_empty()).then_some((*position, mesh_data))
         })
         .collect();
 
-    // Keep the generated blocks available to player collision queries.
+    // Keep generated blocks available to player collision queries.
     commands.insert_resource(chunk_manager);
 
-    let world_mesh = build_world_mesh(&chunk_meshes);
-    let mesh_handle = meshes.add(world_mesh);
     let material_handle = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 1.0,
         ..StandardMaterial::default()
     });
 
-    commands.spawn((
-        Mesh3d(mesh_handle),
-        MeshMaterial3d(material_handle),
-        Transform::default(),
-    ));
+    // Each chunk gets its own mesh entity and local-space geometry.
+    // This is the foundation for per-chunk updates, culling, and streaming.
+    for (position, mesh_data) in chunk_meshes {
+        let mesh_handle = meshes.add(build_chunk_mesh(&mesh_data));
+        let world_position = Vec3::new(
+            position.x as f32 * CHUNK_SIZE as f32,
+            position.y as f32 * CHUNK_SIZE as f32,
+            position.z as f32 * CHUNK_SIZE as f32,
+        );
+
+        commands.spawn((
+            Mesh3d(mesh_handle),
+            MeshMaterial3d(material_handle.clone()),
+            Transform::from_translation(world_position),
+        ));
+    }
 
     // Broad sunlight gives every terrain face consistent directional lighting.
     commands.spawn((
