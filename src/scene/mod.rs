@@ -137,7 +137,6 @@ fn update_chunk_streaming(
         return;
     };
 
-    let chunk_size = CHUNK_SIZE as f32;
     let center_x = (player_transform.translation.x.floor() as i32)
         .div_euclid(CHUNK_SIZE as i32);
     let center_z = (player_transform.translation.z.floor() as i32)
@@ -195,8 +194,6 @@ fn update_chunk_streaming(
             ChunkRenderTag(position),
         ));
     }
-
-    let _ = chunk_size;
 }
 
 fn desired_chunk_positions(
