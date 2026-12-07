@@ -1,6 +1,13 @@
 use std::collections::HashSet;
 
-use bevy::{prelude::*, tasks::{futures_lite::future, AsyncComputeTaskPool, Task}};
+use bevy::{
+    camera::Exposure,
+    core_pipeline::tonemapping::Tonemapping,
+    light::{atmosphere::ScatteringMedium, light_consts::lux, Atmosphere, SunDisk},
+    pbr::AtmosphereSettings,
+    prelude::*,
+    tasks::{futures_lite::future, AsyncComputeTaskPool, Task},
+};
 
 use crate::{
     player::{PlayerCamera, PlayerPhysics, PlayerPosition},
@@ -75,6 +82,7 @@ fn setup_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut scattering_media: ResMut<Assets<ScatteringMedium>>,
 ) {
     let settings = ChunkStreamingSettings {
         world_seed: WORLD_SEED,
@@ -131,12 +139,16 @@ fn setup_scene(
     commands.insert_resource(settings);
     commands.insert_resource(ChunkMaterial(material_handle));
 
+    let atmosphere_handle = scattering_media.add(ScatteringMedium::earth(64, 64));
+    commands.spawn(Atmosphere::earth(atmosphere_handle));
+
     commands.spawn((
         DirectionalLight {
-            illuminance: 5_000.0,
+            illuminance: lux::RAW_SUNLIGHT,
             shadow_maps_enabled: false,
             ..DirectionalLight::default()
         },
+        SunDisk::EARTH,
         Transform::from_xyz(60.0, 100.0, 40.0)
             .looking_at(Vec3::new(8.0, 40.0, 8.0), Vec3::Y),
     ));
@@ -149,12 +161,15 @@ fn setup_scene(
 
     commands.spawn((
         Camera3d::default(),
+        AtmosphereSettings::default(),
+        Exposure { ev100: 13.0 },
+        Tonemapping::AcesFitted,
         PlayerCamera::default(),
         PlayerPhysics::default(),
         PlayerPosition::new(Vec3::new(PLAYER_SPAWN_X, spawn_height, PLAYER_SPAWN_Z)),
         AmbientLight {
             color: Color::WHITE,
-            brightness: 8.0,
+            brightness: 80.0,
             ..AmbientLight::default()
         },
         Transform::from_xyz(PLAYER_SPAWN_X, spawn_height, PLAYER_SPAWN_Z),
