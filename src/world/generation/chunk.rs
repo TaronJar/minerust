@@ -1,6 +1,6 @@
 use crate::world::{
     block::BlockId,
-    chunk::{Chunk, ChunkPosition, LocalBlockPosition, CHUNK_SIZE},
+    chunk::{Chunk, ChunkPosition, CHUNK_SIZE, CHUNK_VOLUME},
 };
 
 use super::TerrainGenerator;
@@ -26,12 +26,11 @@ impl ChunkGenerator {
     /// World coordinates are calculated as i64 so chunk coordinates do not
     /// overflow when multiplied by the chunk size.
     pub fn generate_chunk(&self, position: ChunkPosition) -> Chunk {
-        let mut chunk = Chunk::new(position);
         let chunk_size = CHUNK_SIZE as i64;
-
         let world_origin_x = i64::from(position.x) * chunk_size;
         let world_origin_y = i64::from(position.y) * chunk_size;
         let world_origin_z = i64::from(position.z) * chunk_size;
+        let mut blocks = [BlockId::Air; CHUNK_VOLUME];
 
         for local_z in 0..CHUNK_SIZE {
             for local_x in 0..CHUNK_SIZE {
@@ -51,18 +50,15 @@ impl ChunkGenerator {
                         BlockId::Stone
                     };
 
-                    // The loop bounds guarantee that this local position is valid.
-                    chunk
-                        .set_block(
-                            LocalBlockPosition::new(local_x, local_y, local_z),
-                            block,
-                        )
-                        .expect("generated local block position must be inside its chunk");
+                    let index = local_x
+                        + local_z * CHUNK_SIZE
+                        + local_y * CHUNK_SIZE * CHUNK_SIZE;
+                    blocks[index] = block;
                 }
             }
         }
 
-        chunk
+        Chunk::from_blocks(position, blocks)
     }
 }
 
