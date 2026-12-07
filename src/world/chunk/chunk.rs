@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 use crate::world::block::BlockId;
 
@@ -14,7 +14,7 @@ pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
 #[derive(Clone)]
 pub struct Chunk {
     position: ChunkPosition,
-    blocks: Box<[BlockId; CHUNK_VOLUME]>,
+    blocks: Arc<[BlockId; CHUNK_VOLUME]>,
 }
 
 impl Chunk {
@@ -22,7 +22,7 @@ impl Chunk {
     pub fn new(position: ChunkPosition) -> Self {
         Self {
             position,
-            blocks: Box::new([BlockId::Air; CHUNK_VOLUME]),
+            blocks: Arc::new([BlockId::Air; CHUNK_VOLUME]),
         }
     }
 
@@ -43,7 +43,7 @@ impl Chunk {
         block: BlockId,
     ) -> Result<BlockId, ChunkBoundsError> {
         let index = Self::index(position).ok_or(ChunkBoundsError { position })?;
-        let previous = std::mem::replace(&mut self.blocks[index], block);
+        let previous = std::mem::replace(&mut Arc::make_mut(&mut self.blocks)[index], block);
         Ok(previous)
     }
 
@@ -84,6 +84,24 @@ impl std::error::Error for ChunkBoundsError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn cloned_chunks_share_block_storage_until_a_write_occurs() {
+        let position = ChunkPosition::new(0, 0, 0);
+        let local = LocalBlockPosition::new(1, 2, 3);
+        let mut original = Chunk::new(position);
+        original.set_block(local, BlockId::Stone).unwrap();
+
+        let mut snapshot = original.clone();
+        assert!(Arc::ptr_eq(&original.blocks, &snapshot.blocks));
+
+        original.set_block(local, BlockId::Dirt).unwrap();
+
+        assert!(!Arc::ptr_eq(&original.blocks, &snapshot.blocks));
+        assert_eq!(original.get_block(local), Some(BlockId::Dirt));
+        assert_eq!(snapshot.get_block(local), Some(BlockId::Stone));
+    }
 
     #[test]
     fn new_chunk_contains_only_air() {
