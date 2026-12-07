@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use bevy::prelude::Resource;
+
 use crate::world::block::BlockId;
 
 use super::{
