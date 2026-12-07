@@ -36,6 +36,16 @@ impl Chunk {
         Some(self.blocks[index])
     }
 
+    /// Reads a block at a position already validated by the caller.
+    /// Intended for tight internal loops where coordinates are guaranteed in bounds.
+    pub(crate) fn get_block_unchecked(&self, position: LocalBlockPosition) -> BlockId {
+        debug_assert!(position.x < CHUNK_SIZE);
+        debug_assert!(position.y < CHUNK_SIZE);
+        debug_assert!(position.z < CHUNK_SIZE);
+
+        self.blocks[position.x + position.z * CHUNK_SIZE + position.y * CHUNK_SIZE * CHUNK_SIZE]
+    }
+
     /// Replaces a block and returns the previous block ID.
     pub fn set_block(
         &mut self,
