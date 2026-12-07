@@ -1,9 +1,6 @@
 use std::collections::HashSet;
 
 use bevy::{
-    camera::Exposure,
-    core_pipeline::tonemapping::Tonemapping,
-    light::light_consts::lux,
     prelude::*,
     tasks::{futures_lite::future, AsyncComputeTaskPool, Task},
 };
@@ -140,18 +137,10 @@ fn setup_scene(
     // Minecraft-like daytime sky: a clean blue background instead of
     // physically simulated atmospheric scattering.
     commands.insert_resource(ClearColor(Color::srgb(0.53, 0.78, 0.96)));
-    commands.insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.78, 0.86, 1.0),
-        brightness: 180.0,
-        ..GlobalAmbientLight::default()
-    });
+    commands.insert_resource(GlobalAmbientLight::default());
 
     commands.spawn((
-        DirectionalLight {
-            illuminance: lux::RAW_SUNLIGHT,
-            shadow_maps_enabled: false,
-            ..DirectionalLight::default()
-        },
+        DirectionalLight::default(),
         Transform::from_xyz(60.0, 100.0, 40.0)
             .looking_at(Vec3::new(8.0, 40.0, 8.0), Vec3::Y),
     ));
@@ -164,8 +153,6 @@ fn setup_scene(
 
     commands.spawn((
         Camera3d::default(),
-        Exposure { ev100: 13.0 },
-        Tonemapping::AcesFitted,
         PlayerCamera::default(),
         PlayerPhysics::default(),
         PlayerPosition::new(Vec3::new(PLAYER_SPAWN_X, spawn_height, PLAYER_SPAWN_Z)),
