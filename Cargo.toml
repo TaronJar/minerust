@@ -1,0 +1,15 @@
+[package]
+name = "minerust"
+version = "0.1.0"
+edition = "2024"
+description = "An original voxel sandbox game built with Rust"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+bevy = "0.20.1"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
