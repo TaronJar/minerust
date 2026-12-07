@@ -185,7 +185,6 @@ fn update_day_night_cycle(
     time: Res<Time>,
     mut cycle: ResMut<DayNightCycle>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform), With<SunLight>>,
-    mut ambient: ResMut<GlobalAmbientLight>,
     mut clear_color: ResMut<ClearColor>,
 ) {
     cycle.elapsed_seconds = (cycle.elapsed_seconds + time.delta_secs()) % DAY_LENGTH_SECONDS;
@@ -195,8 +194,13 @@ fn update_day_night_cycle(
     let smooth_daylight = daylight * daylight * (3.0 - 2.0 * daylight);
 
     if let Ok((mut light, mut transform)) = sun.single_mut() {
-        let orbit = Quat::from_rotation_x(phase - std::f32::consts::FRAC_PI_2);
-        transform.translation = SUN_TARGET + orbit * SUN_OFFSET;
+        let distance = SUN_OFFSET.length();
+        let max_elevation = SUN_OFFSET.y / distance;
+        let elevation = max_elevation * phase.sin();
+        let horizontal_distance = distance * (1.0 - elevation * elevation).sqrt();
+        let horizontal = Vec3::new(SUN_OFFSET.x, 0.0, SUN_OFFSET.z).normalize();
+        let sun_offset = horizontal * horizontal_distance + Vec3::Y * (elevation * distance);
+        transform.translation = SUN_TARGET + sun_offset;
         transform.look_at(SUN_TARGET, Vec3::Y);
         // Keep a little directional light at night so terrain never collapses to black.
         light.illuminance = cycle.day_illuminance * (0.08 + 0.92 * smooth_daylight);
@@ -207,9 +211,6 @@ fn update_day_night_cycle(
     let night_sky = Vec3::new(0.025, 0.035, 0.09);
     let sky = night_sky.lerp(day_sky, smooth_daylight);
     clear_color.0 = Color::srgb(sky.x, sky.y, sky.z);
-
-    // Preserve the default ambient level while slightly reducing it at night.
-    let _ = &mut ambient;
 }
 
 /// Loads the desired area around the player and unloads chunks outside it.
