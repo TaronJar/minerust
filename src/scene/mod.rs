@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use bevy::prelude::*;
+use bevy::{prelude::*, tasks::{futures_lite::future, AsyncComputeTaskPool, Task}};
 
 use crate::{
     player::{PlayerCamera, PlayerPhysics},
@@ -31,12 +31,16 @@ struct ChunkMaterial(Handle<StandardMaterial>);
 #[derive(Component)]
 struct ChunkRenderTag(ChunkPosition);
 
+#[derive(Resource, Default)]
+struct PendingChunkTasks(Vec<(ChunkPosition, Task<crate::world::chunk::Chunk>)>);
+
 pub struct ScenePlugin;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_scene)
-            .add_systems(Update, update_chunk_streaming);
+        app.init_resource::<PendingChunkTasks>()
+            .add_systems(Startup, setup_scene)
+            .add_systems(Update, (update_chunk_streaming, collect_generated_chunks).chain());
     }
 }
 
@@ -130,6 +134,7 @@ fn update_chunk_streaming(
     material: Res<ChunkMaterial>,
     settings: Res<ChunkStreamingSettings>,
     mut chunks: ResMut<ChunkManager>,
+    mut pending: ResMut<PendingChunkTasks>,
     player: Query<&Transform, With<PlayerCamera>>,
     rendered_chunks: Query<(Entity, &ChunkRenderTag)>,
 ) {
@@ -157,7 +162,6 @@ fn update_chunk_streaming(
         return;
     }
 
-    let generator = ChunkGenerator::new(settings.world_seed);
     let mut affected = HashSet::new();
 
     for position in to_unload {
@@ -165,9 +169,16 @@ fn update_chunk_streaming(
         add_chunk_and_neighbors(&mut affected, position);
     }
 
+    let pending_positions: HashSet<_> = pending.0.iter().map(|(position, _)| *position).collect();
     for position in to_load {
-        chunks.insert_chunk(generator.generate_chunk(position));
-        add_chunk_and_neighbors(&mut affected, position);
+        if pending_positions.contains(&position) {
+            continue;
+        }
+        let seed = settings.world_seed;
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            ChunkGenerator::new(seed).generate_chunk(position)
+        });
+        pending.0.push((position, task));
     }
 
     // Remove old render entities for changed chunks and their six neighbors.
@@ -187,6 +198,83 @@ fn update_chunk_streaming(
             continue;
         }
 
+        commands.spawn((
+            Mesh3d(meshes.add(build_chunk_mesh(&mesh_data))),
+            MeshMaterial3d(material.0.clone()),
+            Transform::from_translation(chunk_world_position(position)),
+            ChunkRenderTag(position),
+        ));
+    }
+}
+
+/// Collects finished CPU generation jobs and creates their render meshes on the main thread.
+fn collect_generated_chunks(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    material: Res<ChunkMaterial>,
+    settings: Res<ChunkStreamingSettings>,
+    mut chunks: ResMut<ChunkManager>,
+    mut pending: ResMut<PendingChunkTasks>,
+    player: Query<&Transform, With<PlayerCamera>>,
+    rendered_chunks: Query<(Entity, &ChunkRenderTag)>,
+) {
+    let Ok(player_transform) = player.single() else {
+        return;
+    };
+
+    let center_x = (player_transform.translation.x.floor() as i32)
+        .div_euclid(CHUNK_SIZE as i32);
+    let center_z = (player_transform.translation.z.floor() as i32)
+        .div_euclid(CHUNK_SIZE as i32);
+    let desired = desired_chunk_positions(
+        center_x,
+        center_z,
+        settings.horizontal_radius,
+        settings.vertical_chunk_count,
+    );
+
+    let mut completed = Vec::new();
+    pending.0.retain_mut(|(position, task)| {
+        if let Some(chunk) = future::block_on(future::poll_once(task)) {
+            completed.push((*position, chunk));
+            false
+        } else {
+            true
+        }
+    });
+
+    if completed.is_empty() {
+        return;
+    }
+
+    let mut affected = HashSet::new();
+    for (position, chunk) in completed {
+        // Discard results for chunks that left the desired area while generating.
+        if !desired.contains(&position) {
+            continue;
+        }
+        chunks.insert_chunk(chunk);
+        add_chunk_and_neighbors(&mut affected, position);
+    }
+
+    if affected.is_empty() {
+        return;
+    }
+
+    for (entity, tag) in &rendered_chunks {
+        if affected.contains(&tag.0) {
+            commands.entity(entity).despawn();
+        }
+    }
+
+    for position in affected {
+        let Some(chunk) = chunks.get_chunk(position) else {
+            continue;
+        };
+        let mesh_data = ChunkMesher::build(chunk, &chunks);
+        if mesh_data.is_empty() {
+            continue;
+        }
         commands.spawn((
             Mesh3d(meshes.add(build_chunk_mesh(&mesh_data))),
             MeshMaterial3d(material.0.clone()),
