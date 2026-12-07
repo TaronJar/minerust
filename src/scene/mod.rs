@@ -111,7 +111,7 @@ impl Plugin for ScenePlugin {
             .init_resource::<PendingDistantTerrainTask>()
             .add_systems(Startup, setup_scene)
             .add_systems(Update, (update_day_night_cycle, animate_water_surfaces))
-            .add_systems(Update, (update_distant_terrain, collect_distant_terrain))
+            .add_systems(Update, (update_distant_terrain, collect_distant_terrain).chain())
             .add_systems(
                 Update,
                 (
@@ -204,7 +204,10 @@ fn setup_scene(
         desired: initial_desired,
     });
     commands.insert_resource(settings);
-    commands.insert_resource(ChunkMaterials { opaque: opaque_material, water: water_material });
+    commands.insert_resource(ChunkMaterials {
+        opaque: opaque_material.clone(),
+        water: water_material.clone(),
+    });
 
     // Minecraft-like daytime sky: a clean blue background instead of
     // physically simulated atmospheric scattering.
