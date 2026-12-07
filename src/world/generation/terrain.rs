@@ -4,7 +4,7 @@ use super::NoiseGenerator;
 pub const BASE_TERRAIN_HEIGHT: i32 = 48;
 
 /// Maximum intended elevation offset from the baseline.
-pub const TERRAIN_HEIGHT_AMPLITUDE: i32 = 16;
+pub const TERRAIN_HEIGHT_AMPLITUDE: i32 = 84;
 
 /// Broad surface biomes used by terrain and vegetation generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +12,7 @@ pub enum Biome {
     Plains,
     Forest,
     Desert,
+    Mountains,
 }
 
 /// Converts deterministic noise samples into terrain surface elevations.
@@ -20,6 +21,7 @@ pub struct TerrainGenerator {
     detail_noise: NoiseGenerator,
     forest_noise: NoiseGenerator,
     temperature_noise: NoiseGenerator,
+    mountain_noise: NoiseGenerator,
 }
 
 impl TerrainGenerator {
@@ -30,6 +32,7 @@ impl TerrainGenerator {
             detail_noise: NoiseGenerator::new(seed.wrapping_add(31337), 0.008),
             forest_noise: NoiseGenerator::new(seed.wrapping_add(7919), 0.006),
             temperature_noise: NoiseGenerator::new(seed.wrapping_add(15401), 0.0035),
+            mountain_noise: NoiseGenerator::new(seed.wrapping_add(28711), 0.0014),
         }
     }
 
@@ -46,6 +49,8 @@ impl TerrainGenerator {
 
         if temperature > 0.22 {
             Biome::Desert
+        } else if self.mountain_noise.sample_2d(x, z) > 0.28 {
+            Biome::Mountains
         } else if moisture > -0.12 {
             Biome::Forest
         } else {
@@ -58,15 +63,20 @@ impl TerrainGenerator {
     /// Plains and deserts stay mostly level. Forests get broader, softer hills.
     /// A low-amplitude detail layer prevents perfectly artificial flat surfaces.
     pub fn height_at(&self, x: i64, z: i64) -> i32 {
-        let broad_amplitude = match self.biome_at(x, z) {
-            Biome::Plains => 5.0,
-            Biome::Forest => 13.0,
-            Biome::Desert => 4.0,
-        };
-        let broad = self.terrain_noise.sample_2d(x, z) * broad_amplitude;
+        let biome = self.biome_at(x, z);
         let detail = self.detail_noise.sample_2d(x, z) * 1.5;
 
-        BASE_TERRAIN_HEIGHT + (broad + detail).round() as i32
+        let height_offset = match biome {
+            Biome::Plains => self.terrain_noise.sample_2d(x, z) * 5.0 + detail,
+            Biome::Forest => self.terrain_noise.sample_2d(x, z) * 13.0 + detail,
+            Biome::Desert => self.terrain_noise.sample_2d(x, z) * 4.0 + detail,
+            Biome::Mountains => {
+                let ridge = self.mountain_noise.sample_2d(x, z);
+                (ridge - 0.28).max(0.0) * 100.0 + detail * 2.5
+            }
+        };
+
+        BASE_TERRAIN_HEIGHT + height_offset.round() as i32
     }
 }
 
@@ -104,7 +114,7 @@ mod tests {
     fn biome_generation_is_deterministic_and_contains_multiple_regions() {
         let first = TerrainGenerator::new(1234);
         let second = TerrainGenerator::new(1234);
-        let mut found = [false; 3];
+        let mut found = [false; 4];
 
         for x in (-2048..=2048).step_by(16) {
             for z in (-2048..=2048).step_by(16) {
@@ -114,11 +124,12 @@ mod tests {
                     Biome::Plains => 0,
                     Biome::Forest => 1,
                     Biome::Desert => 2,
+                    Biome::Mountains => 3,
                 }] = true;
             }
         }
 
-        assert!(found.into_iter().filter(|found| *found).count() >= 2);
+        assert!(found.into_iter().all(|found| found), "all four biomes should appear in the scan area");
     }
 
     #[test]
