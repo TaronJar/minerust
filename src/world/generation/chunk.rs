@@ -65,7 +65,85 @@ impl ChunkGenerator {
             }
         }
 
+        self.generate_trees(position, world_origin_x, world_origin_y, world_origin_z, &mut blocks);
+
         Chunk::from_blocks(position, blocks)
+    }
+
+    /// Adds deterministic oak trees, including parts that cross chunk boundaries.
+    fn generate_trees(
+        &self,
+        _position: ChunkPosition,
+        origin_x: i64,
+        origin_y: i64,
+        origin_z: i64,
+        blocks: &mut [BlockId; CHUNK_VOLUME],
+    ) {
+        const TREE_SPACING: i64 = 9;
+        const TREE_MARGIN: i64 = 2;
+
+        let min_cell_x = (origin_x - TREE_MARGIN).div_euclid(TREE_SPACING);
+        let max_cell_x = (origin_x + CHUNK_SIZE as i64 - 1 + TREE_MARGIN)
+            .div_euclid(TREE_SPACING);
+        let min_cell_z = (origin_z - TREE_MARGIN).div_euclid(TREE_SPACING);
+        let max_cell_z = (origin_z + CHUNK_SIZE as i64 - 1 + TREE_MARGIN)
+            .div_euclid(TREE_SPACING);
+
+        for cell_z in min_cell_z..=max_cell_z {
+            for cell_x in min_cell_x..=max_cell_x {
+                let hash = tree_hash(cell_x, cell_z);
+                if hash % 100 >= 72 {
+                    continue;
+                }
+
+                let tree_x = cell_x * TREE_SPACING + ((hash >> 8) % TREE_SPACING as u64) as i64;
+                let tree_z = cell_z * TREE_SPACING + ((hash >> 16) % TREE_SPACING as u64) as i64;
+                if self.terrain.forest_density_at(tree_x, tree_z) < -0.12 {
+                    continue;
+                }
+
+                let ground_y = i64::from(self.terrain.height_at(tree_x, tree_z));
+                if ground_y <= SEA_LEVEL + 1 {
+                    continue;
+                }
+
+                let tree_height = 4 + ((hash >> 24) % 3) as i64;
+                let trunk_top = ground_y + tree_height;
+                for y in (ground_y + 1)..=trunk_top {
+                    set_tree_block(
+                        blocks, position, origin_x, origin_y, origin_z,
+                        tree_x, y, tree_z, BlockId::OakLog,
+                    );
+                }
+
+                for (layer, radius) in [(tree_height - 2, 2i64), (tree_height - 1, 2), (tree_height, 1)] {
+                    let center_y = ground_y + layer;
+                    for dz in -radius..=radius {
+                        for dx in -radius..=radius {
+                            if radius == 2 && dx.abs() == 2 && dz.abs() == 2 {
+                                continue;
+                            }
+                            let leaf_x = tree_x + dx;
+                            let leaf_z = tree_z + dz;
+                            let leaf_y = center_y;
+                            if leaf_x == tree_x && leaf_z == tree_z && leaf_y <= trunk_top {
+                                continue;
+                            }
+                            set_tree_block(
+                                blocks, position, origin_x, origin_y, origin_z,
+                                leaf_x, leaf_y, leaf_z, BlockId::OakLeaves,
+                            );
+                        }
+                    }
+                }
+
+                set_tree_block(
+                    blocks, position, origin_x, origin_y, origin_z,
+                    tree_x, trunk_top + 1, tree_z, BlockId::OakLeaves,
+                );
+            }
+        }
+    }
     }
 }
 
@@ -208,5 +286,45 @@ mod tests {
         }
 
         assert!(surface_blocks_found > 0, "negative chunk should contain terrain surface");
+    }
+}
+
+/// Stable coordinate hash used to place trees independently of chunk load order.
+fn tree_hash(x: i64, z: i64) -> u64 {
+    let mut value = (x as u64).wrapping_mul(0x9E3779B185EBCA87)
+        ^ (z as u64).wrapping_mul(0xC2B2AE3D27D4EB4F);
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xBF58476D1CE4E5B9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94D049BB133111EB);
+    value ^ (value >> 31)
+}
+
+fn set_tree_block(
+    blocks: &mut [BlockId; CHUNK_VOLUME],
+    _position: ChunkPosition,
+    origin_x: i64,
+    origin_y: i64,
+    origin_z: i64,
+    world_x: i64,
+    world_y: i64,
+    world_z: i64,
+    block: BlockId,
+) {
+    let local_x = world_x - origin_x;
+    let local_y = world_y - origin_y;
+    let local_z = world_z - origin_z;
+    if !(0..CHUNK_SIZE as i64).contains(&local_x)
+        || !(0..CHUNK_SIZE as i64).contains(&local_y)
+        || !(0..CHUNK_SIZE as i64).contains(&local_z)
+    {
+        return;
+    }
+
+    let index = local_x as usize
+        + local_z as usize * CHUNK_SIZE
+        + local_y as usize * CHUNK_SIZE * CHUNK_SIZE;
+    if block == BlockId::OakLog || blocks[index] == BlockId::Air {
+        blocks[index] = block;
     }
 }
