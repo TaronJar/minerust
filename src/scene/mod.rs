@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 use crate::{
-    player::PlayerCamera,
+    player::{PlayerCamera, PlayerPhysics},
     renderer::build_world_mesh,
     world::{
         chunk::{ChunkManager, ChunkPosition},
@@ -87,12 +87,12 @@ fn setup_scene(
     let spawn_height = terrain.height_at(
         PLAYER_SPAWN_X as i64,
         PLAYER_SPAWN_Z as i64,
-    ) as f32 + 1.7;
+    ) as f32 + 2.65;
 
     commands.spawn((
         Camera3d::default(),
         PlayerCamera::default(),
-        crate::player::PlayerPhysics::default(),
+        PlayerPhysics::default(),
         AmbientLight {
             color: Color::WHITE,
             brightness: 8.0,
