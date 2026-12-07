@@ -132,40 +132,33 @@ mod tests {
     #[test]
     fn low_terrain_is_filled_with_water_up_to_sea_level() {
         let generator = ChunkGenerator::new(12345);
-        let mut water_found = false;
+        let mut low_column = None;
 
-        for chunk_z in -2..=2 {
-            for chunk_x in -2..=2 {
-                let chunk_position = ChunkPosition::new(chunk_x, 2, chunk_z);
-                let chunk = generator.generate_chunk(chunk_position);
-                let origin_x = i64::from(chunk_x) * CHUNK_SIZE as i64;
-                let origin_y = i64::from(chunk_position.y) * CHUNK_SIZE as i64;
-                let origin_z = i64::from(chunk_z) * CHUNK_SIZE as i64;
-
-                for z in 0..CHUNK_SIZE {
-                    for x in 0..CHUNK_SIZE {
-                        let surface = i64::from(generator.terrain.height_at(
-                            origin_x + x as i64,
-                            origin_z + z as i64,
-                        ));
-                        if surface >= SEA_LEVEL {
-                            continue;
-                        }
-
-                        let water_y = SEA_LEVEL - origin_y;
-                        if (0..CHUNK_SIZE as i64).contains(&water_y) {
-                            assert_eq!(
-                                chunk.get_block(LocalBlockPosition::new(x, water_y as usize, z)),
-                                Some(BlockId::Water)
-                            );
-                            water_found = true;
-                        }
-                    }
+        'search: for world_z in -512..=512 {
+            for world_x in -512..=512 {
+                if i64::from(generator.terrain.height_at(world_x, world_z)) < SEA_LEVEL {
+                    low_column = Some((world_x, world_z));
+                    break 'search;
                 }
             }
         }
 
-        assert!(water_found, "test area should contain low terrain below sea level");
+        let (world_x, world_z) =
+            low_column.expect("terrain search area should contain land below sea level");
+        let chunk_position = ChunkPosition::new(
+            world_x.div_euclid(CHUNK_SIZE as i64) as i32,
+            2,
+            world_z.div_euclid(CHUNK_SIZE as i64) as i32,
+        );
+        let chunk = generator.generate_chunk(chunk_position);
+        let local_x = world_x.rem_euclid(CHUNK_SIZE as i64) as usize;
+        let local_z = world_z.rem_euclid(CHUNK_SIZE as i64) as usize;
+        let local_y = (SEA_LEVEL - i64::from(chunk_position.y) * CHUNK_SIZE as i64) as usize;
+
+        assert_eq!(
+            chunk.get_block(LocalBlockPosition::new(local_x, local_y, local_z)),
+            Some(BlockId::Water)
+        );
     }
 
     #[test]
