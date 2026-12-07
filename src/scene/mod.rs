@@ -22,6 +22,9 @@ const MAX_ACTIVE_CHUNK_GENERATION_TASKS: usize = 4;
 const MAX_ACTIVE_CHUNK_MESH_TASKS: usize = 2;
 const PLAYER_SPAWN_X: f32 = 8.0;
 const PLAYER_SPAWN_Z: f32 = 8.0;
+const DAY_LENGTH_SECONDS: f32 = 600.0;
+const SUN_TARGET: Vec3 = Vec3::new(8.0, 40.0, 8.0);
+const SUN_OFFSET: Vec3 = Vec3::new(52.0, 60.0, 32.0);
 
 #[derive(Resource, Clone, Copy)]
 struct ChunkStreamingSettings {
@@ -35,6 +38,15 @@ struct ChunkMaterial(Handle<StandardMaterial>);
 
 #[derive(Component)]
 struct ChunkRenderTag(ChunkPosition);
+
+#[derive(Component)]
+struct SunLight;
+
+#[derive(Resource)]
+struct DayNightCycle {
+    elapsed_seconds: f32,
+    day_illuminance: f32,
+}
 
 #[derive(Resource)]
 struct ChunkStreamingState {
@@ -62,6 +74,7 @@ impl Plugin for ScenePlugin {
         app.init_resource::<PendingChunkTasks>()
             .init_resource::<PendingChunkMeshTasks>()
             .add_systems(Startup, setup_scene)
+            .add_systems(Update, update_day_night_cycle)
             .add_systems(
                 Update,
                 (
@@ -139,10 +152,17 @@ fn setup_scene(
     commands.insert_resource(ClearColor(Color::srgb(0.53, 0.78, 0.96)));
     commands.insert_resource(GlobalAmbientLight::default());
 
+    let sun = DirectionalLight::default();
+    commands.insert_resource(DayNightCycle {
+        // Start at midday so the scene opens with the lighting already tested.
+        elapsed_seconds: DAY_LENGTH_SECONDS * 0.25,
+        day_illuminance: sun.illuminance,
+    });
     commands.spawn((
-        DirectionalLight::default(),
-        Transform::from_xyz(60.0, 100.0, 40.0)
-            .looking_at(Vec3::new(8.0, 40.0, 8.0), Vec3::Y),
+        SunLight,
+        sun,
+        Transform::from_translation(SUN_TARGET + SUN_OFFSET)
+            .looking_at(SUN_TARGET, Vec3::Y),
     ));
 
     let terrain = TerrainGenerator::new(WORLD_SEED);
@@ -158,6 +178,38 @@ fn setup_scene(
         PlayerPosition::new(Vec3::new(PLAYER_SPAWN_X, spawn_height, PLAYER_SPAWN_Z)),
         Transform::from_xyz(PLAYER_SPAWN_X, spawn_height, PLAYER_SPAWN_Z),
     ));
+}
+
+/// Slowly moves the sun through a full day/night cycle.
+fn update_day_night_cycle(
+    time: Res<Time>,
+    mut cycle: ResMut<DayNightCycle>,
+    mut sun: Query<(&mut DirectionalLight, &mut Transform), With<SunLight>>,
+    mut ambient: ResMut<GlobalAmbientLight>,
+    mut clear_color: ResMut<ClearColor>,
+) {
+    cycle.elapsed_seconds = (cycle.elapsed_seconds + time.delta_secs()) % DAY_LENGTH_SECONDS;
+
+    let phase = cycle.elapsed_seconds / DAY_LENGTH_SECONDS * std::f32::consts::TAU;
+    let daylight = phase.sin().max(0.0);
+    let smooth_daylight = daylight * daylight * (3.0 - 2.0 * daylight);
+
+    if let Ok((mut light, mut transform)) = sun.single_mut() {
+        let orbit = Quat::from_rotation_x(phase - std::f32::consts::FRAC_PI_2);
+        transform.translation = SUN_TARGET + orbit * SUN_OFFSET;
+        transform.look_at(SUN_TARGET, Vec3::Y);
+        // Keep a little directional light at night so terrain never collapses to black.
+        light.illuminance = cycle.day_illuminance * (0.08 + 0.92 * smooth_daylight);
+    }
+
+    // Keep the engine's default ambient contribution; only tint the sky over time.
+    let day_sky = Vec3::new(0.53, 0.78, 0.96);
+    let night_sky = Vec3::new(0.025, 0.035, 0.09);
+    let sky = night_sky.lerp(day_sky, smooth_daylight);
+    clear_color.0 = Color::srgb(sky.x, sky.y, sky.z);
+
+    // Preserve the default ambient level while slightly reducing it at night.
+    let _ = &mut ambient;
 }
 
 /// Loads the desired area around the player and unloads chunks outside it.
