@@ -8,7 +8,7 @@ use bevy::{
 
 use crate::{
     player::{PlayerCamera, PlayerPhysics, PlayerPosition},
-    renderer::build_chunk_mesh,
+    renderer::{build_chunk_mesh, create_terrain_texture},
     world::{
         chunk::{ChunkManager, ChunkPosition, CHUNK_SIZE},
         generation::{ChunkGenerator, TerrainGenerator, SEA_LEVEL},
@@ -112,6 +112,7 @@ impl Plugin for ScenePlugin {
 fn setup_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut pending_chunks: ResMut<PendingChunkTasks>,
 ) {
@@ -145,9 +146,12 @@ fn setup_scene(
         chunk_manager.insert_chunk(generator.generate_chunk(*position));
     }
 
+    let terrain_texture = images.add(create_terrain_texture());
     let opaque_material = materials.add(StandardMaterial {
         base_color: Color::WHITE,
-        perceptual_roughness: 1.0,
+        base_color_texture: Some(terrain_texture),
+        perceptual_roughness: 0.94,
+        metallic: 0.0,
         ..StandardMaterial::default()
     });
     let water_material = materials.add(StandardMaterial {
