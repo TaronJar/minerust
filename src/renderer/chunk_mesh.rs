@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn directional_shade_matches_horizon_overworld_reference() {
-        let top = face_vertex_color(BlockId::Stone, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0, 1.0, 1.0);
+        let top = face_vertex_color(BlockId::Stone, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0, 1.0);
         let north_south = face_vertex_color(BlockId::Stone, [0.0, 0.0, 1.0], 1.0, 1.0, 1.0, 1.0);
         let east_west = face_vertex_color(BlockId::Stone, [1.0, 0.0, 0.0], 1.0, 1.0, 1.0, 1.0);
         let bottom = face_vertex_color(BlockId::Stone, [0.0, -1.0, 0.0], 1.0, 1.0, 1.0, 1.0);
