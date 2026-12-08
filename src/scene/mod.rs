@@ -26,6 +26,7 @@ const PLAYER_SPAWN_Z: f32 = 8.0;
 const DAY_LENGTH_SECONDS: f32 = 600.0;
 const SUN_TARGET: Vec3 = Vec3::new(8.0, 40.0, 8.0);
 const SUN_OFFSET: Vec3 = Vec3::new(52.0, 60.0, 32.0);
+const MIN_SUN_ELEVATION: f32 = 0.18;
 
 #[derive(Resource, Clone, Copy)]
 struct ChunkStreamingSettings {
@@ -264,14 +265,19 @@ fn update_day_night_cycle(
     if let Ok((mut light, mut transform)) = sun.single_mut() {
         let distance = SUN_OFFSET.length();
         let max_elevation = SUN_OFFSET.y / distance;
-        let elevation = max_elevation * phase.sin();
+
+        // Keep the sun above the horizon while it is active. A grazing ray
+        // makes vertical block faces receive almost no direct light.
+        let elevation =
+            MIN_SUN_ELEVATION + (max_elevation - MIN_SUN_ELEVATION) * smooth_daylight;
         let horizontal_distance = distance * (1.0 - elevation * elevation).sqrt();
         let horizontal = Vec3::new(SUN_OFFSET.x, 0.0, SUN_OFFSET.z).normalize();
         let sun_offset = horizontal * horizontal_distance + Vec3::Y * (elevation * distance);
         transform.translation = SUN_TARGET + sun_offset;
         transform.look_at(SUN_TARGET, Vec3::Y);
-        // Keep a little directional light at night so terrain never collapses to black.
-        light.illuminance = cycle.day_illuminance * (0.08 + 0.92 * smooth_daylight);
+
+        // Direct sunlight fades out at night instead of shining upward from below the terrain.
+        light.illuminance = cycle.day_illuminance * smooth_daylight;
     }
 
     // Fill light keeps unlit block faces readable without flattening the sun direction.
