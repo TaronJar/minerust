@@ -211,7 +211,11 @@ fn setup_scene(
     // Minecraft-like daytime sky: a clean blue background instead of
     // physically simulated atmospheric scattering.
     commands.insert_resource(ClearColor(Color::srgb(0.53, 0.78, 0.96)));
-    commands.insert_resource(GlobalAmbientLight::default());
+    commands.insert_resource(GlobalAmbientLight {
+        color: Color::srgb(0.88, 0.92, 1.0),
+        brightness: 220.0,
+        ..GlobalAmbientLight::default()
+    });
 
     let sun = DirectionalLight::default();
     commands.insert_resource(DayNightCycle {
@@ -249,6 +253,7 @@ fn update_day_night_cycle(
     mut cycle: ResMut<DayNightCycle>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform), With<SunLight>>,
     mut clear_color: ResMut<ClearColor>,
+    mut ambient_light: ResMut<GlobalAmbientLight>,
 ) {
     cycle.elapsed_seconds = (cycle.elapsed_seconds + time.delta_secs()) % DAY_LENGTH_SECONDS;
 
@@ -269,7 +274,14 @@ fn update_day_night_cycle(
         light.illuminance = cycle.day_illuminance * (0.08 + 0.92 * smooth_daylight);
     }
 
-    // Keep the engine's default ambient contribution; only tint the sky over time.
+    // Fill light keeps unlit block faces readable without flattening the sun direction.
+    // Night remains dimmer, but never lets terrain faces collapse into near-black.
+    ambient_light.brightness = 150.0 + 70.0 * smooth_daylight;
+    let ambient_day = Vec3::new(0.88, 0.92, 1.0);
+    let ambient_night = Vec3::new(0.52, 0.60, 0.82);
+    let ambient = ambient_night.lerp(ambient_day, smooth_daylight);
+    ambient_light.color = Color::srgb(ambient.x, ambient.y, ambient.z);
+
     let day_sky = Vec3::new(0.53, 0.78, 0.96);
     let night_sky = Vec3::new(0.025, 0.035, 0.09);
     let sky = night_sky.lerp(day_sky, smooth_daylight);
