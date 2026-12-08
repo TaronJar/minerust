@@ -469,6 +469,41 @@ mod tests {
     }
 
     #[test]
+    fn isolated_opaque_block_has_no_ambient_occlusion() {
+        let position = ChunkPosition::default();
+        let mut chunks = ChunkManager::new();
+        add_block(&mut chunks, position, LocalBlockPosition::new(1, 1, 1), BlockId::Stone);
+        let chunk = chunks.get_chunk(position).unwrap();
+
+        let mesh = ChunkMesher::build(chunk, &chunks);
+
+        assert_eq!(mesh.face_ao.len(), mesh.face_count());
+        assert!(mesh.face_ao.iter().all(|corners| *corners == [1.0; 4]));
+    }
+
+    #[test]
+    fn two_side_blocks_produce_horizon_corner_ao_level() {
+        let position = ChunkPosition::default();
+        let mut chunks = ChunkManager::new();
+        add_block(&mut chunks, position, LocalBlockPosition::new(1, 1, 1), BlockId::Stone);
+        add_block(&mut chunks, position, LocalBlockPosition::new(0, 1, 1), BlockId::Stone);
+        add_block(&mut chunks, position, LocalBlockPosition::new(1, 1, 0), BlockId::Stone);
+
+        let ao = vertex_ambient_occlusion(
+            [2.0, 2.0, 2.0],
+            [0.0, 1.0, 0.0],
+            0,
+            2,
+            [1.0, 2.0, 1.0],
+            [2.0, 2.0, 2.0],
+            position,
+            &chunks,
+        );
+
+        assert!((ao - 0.55).abs() < f32::EPSILON);
+    }
+
+    #[test]
     fn isolated_opaque_block_produces_six_faces() {
         let position = ChunkPosition::default();
         let mut chunks = ChunkManager::new();
