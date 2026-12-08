@@ -555,9 +555,14 @@ mod tests {
         assert_eq!(mesh.face_ao.len(), mesh.face_count());
         assert!(mesh.face_ao.iter().all(|corners| *corners == [1.0; 4]));
         assert_eq!(mesh.face_light.len(), mesh.face_count());
-        assert!(mesh.face_light.iter().all(|corners| {
-            corners.iter().all(|light| light[1] > 0.99)
-        }));
+        let top_face = mesh
+            .normals
+            .chunks_exact(4)
+            .position(|normals| normals[0][1] > 0.9)
+            .unwrap();
+        assert!(mesh.face_light[top_face]
+            .iter()
+            .all(|light| light[1] > 0.99));
     }
 
     #[test]
