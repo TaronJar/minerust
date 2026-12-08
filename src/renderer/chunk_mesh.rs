@@ -72,18 +72,22 @@ fn face_vertex_color(
         BlockId::Air | BlockId::Water => [1.0, 1.0, 1.0, 1.0],
     };
 
-    // Keep face-to-face contrast subtle. Directional lighting supplies the
-    // main shape; vertex tint must not turn an unlit side into a black wall.
-    let shade = if normal[1] > 0.5 {
+    // Horizon's Overworld directional shade, decoded from its gamma-space
+    // reference values into linear light before multiplying the surface.
+    let shade_gamma = if normal[1] > 0.5 {
         1.0
     } else if normal[1] < -0.5 {
-        0.90
+        0.5
+    } else if normal[0].abs() > 0.5 {
+        0.6
     } else {
-        0.96
+        0.8
     };
-    color[0] *= shade;
-    color[1] *= shade;
-    color[2] *= shade;
+    let shade_linear = shade_gamma.powf(2.2);
+
+    color[0] *= shade_linear;
+    color[1] *= shade_linear;
+    color[2] *= shade_linear;
     color
 }
 
@@ -133,6 +137,19 @@ pub fn create_terrain_texture() -> bevy::prelude::Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directional_shade_matches_horizon_overworld_reference() {
+        let top = face_vertex_color(BlockId::Stone, [0.0, 1.0, 0.0], 1.0, 1.0);
+        let north_south = face_vertex_color(BlockId::Stone, [0.0, 0.0, 1.0], 1.0, 1.0);
+        let east_west = face_vertex_color(BlockId::Stone, [1.0, 0.0, 0.0], 1.0, 1.0);
+        let bottom = face_vertex_color(BlockId::Stone, [0.0, -1.0, 0.0], 1.0, 1.0);
+
+        assert!((top[0] - 0.66).abs() < 0.001);
+        assert!((north_south[0] - 0.66 * 0.8_f32.powf(2.2)).abs() < 0.001);
+        assert!((east_west[0] - 0.66 * 0.6_f32.powf(2.2)).abs() < 0.001);
+        assert!((bottom[0] - 0.66 * 0.5_f32.powf(2.2)).abs() < 0.001);
+    }
 
     #[test]
     fn block_colors_are_opaque_and_distinguish_terrain_types() {
