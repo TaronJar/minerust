@@ -1,6 +1,7 @@
 use crate::world::{
     block::{get_definition, BlockId, BlockRenderType},
-    chunk::{Chunk, ChunkManager, LocalBlockPosition, CHUNK_SIZE},
+    chunk::{Chunk, ChunkManager, LocalBlockPosition, WorldBlockPosition, CHUNK_SIZE},
+    lighting::LightMap,
 };
 
 /// CPU-side geometry generated from visible chunk surfaces.
@@ -13,6 +14,7 @@ pub struct ChunkMeshData {
     pub face_block_ids: Vec<BlockId>,
     /// Per-corner ambient occlusion in Horizon's gamma-space 0..1 convention.
     pub face_ao: Vec<[f32; 4]>,
+    /// Per-corner block and sky light levels, normalized to 0..=1.\n    pub face_light: Vec<[[f32; 2]; 4]>,
 }
 
 impl ChunkMeshData {
@@ -32,13 +34,19 @@ pub struct ChunkMesher;
 
 impl ChunkMesher {
     pub fn build(chunk: &Chunk, chunks: &ChunkManager) -> ChunkMeshData {
-        Self::build_for_render_type(chunk, chunks, BlockRenderType::Opaque)
+        let lighting = LightMap::build(chunks);
+        Self::build_with_lighting(chunk, chunks, &lighting)
+    }
+
+    pub fn build_with_lighting(chunk: &Chunk, chunks: &ChunkManager, lighting: &LightMap) -> ChunkMeshData {
+        Self::build_for_render_type(chunk, chunks, BlockRenderType::Opaque, lighting)
     }
 
     fn build_for_render_type(
         chunk: &Chunk,
         chunks: &ChunkManager,
         target_render_type: BlockRenderType,
+        lighting: &LightMap,
     ) -> ChunkMeshData {
         let mut mesh = ChunkMeshData::default();
         let size = CHUNK_SIZE;
@@ -93,6 +101,7 @@ impl ChunkMesher {
                         target_render_type == BlockRenderType::Transparent,
                         chunk.position(),
                         chunks,
+                        lighting,
                     );
                 }
             }
@@ -112,6 +121,7 @@ impl ChunkMesher {
         subdivide_top_faces: bool,
         chunk_position: crate::world::chunk::ChunkPosition,
         chunks: &ChunkManager,
+        lighting: &LightMap,
     ) {
         let size = CHUNK_SIZE;
 
@@ -128,7 +138,7 @@ impl ChunkMesher {
                     mask[index] = None;
                     Self::append_rectangle(
                         mesh, block, axis, u_axis, v_axis, slice, u, v, 1, 1, positive,
-                        chunk_position, chunks, !subdivide_top_faces,
+                        chunk_position, chunks, !subdivide_top_faces, lighting,
                     );
                     u += 1;
                     continue;
@@ -157,7 +167,7 @@ impl ChunkMesher {
 
                 Self::append_rectangle(
                     mesh, block, axis, u_axis, v_axis, slice, u, v, width, height, positive,
-                    chunk_position, chunks, !subdivide_top_faces,
+                    chunk_position, chunks, !subdivide_top_faces, lighting,
                 );
                 u += width;
             }
@@ -180,6 +190,7 @@ impl ChunkMesher {
         chunk_position: crate::world::chunk::ChunkPosition,
         chunks: &ChunkManager,
         apply_ao: bool,
+        lighting: &LightMap,
     ) {
         let mut p00 = [0.0f32; 3];
         p00[axis] = (slice + usize::from(positive)) as f32;
@@ -234,6 +245,9 @@ impl ChunkMesher {
             [1.0; 4]
         };
         mesh.face_ao.push(ao);
+        mesh.face_light.push(corners.map(|corner| {
+            vertex_light(corner, normal, u_axis, v_axis, p00, p11, chunk_position, lighting)
+        }));
     }
 
     fn neighbor_occludes(
@@ -377,12 +391,63 @@ fn vertex_ambient_occlusion(
     ao
 }
 
+/// Samples block and sky light around a face corner for smooth vertex lighting.
+fn vertex_light(
+    vertex: [f32; 3],
+    normal: [f32; 3],
+    u_axis: usize,
+    v_axis: usize,
+    min_corner: [f32; 3],
+    max_corner: [f32; 3],
+    chunk_position: crate::world::chunk::ChunkPosition,
+    lighting: &LightMap,
+) -> [f32; 2] {
+    let world_origin = [
+        chunk_position.x * CHUNK_SIZE as i32,
+        chunk_position.y * CHUNK_SIZE as i32,
+        chunk_position.z * CHUNK_SIZE as i32,
+    ];
+    let mut base = [0_i32; 3];
+    for axis in 0..3 {
+        base[axis] = world_origin[axis]
+            + (vertex[axis] - normal[axis] * 0.01).floor() as i32;
+        base[axis] += normal[axis] as i32;
+    }
+
+    let sign_u = if vertex[u_axis] < (min_corner[u_axis] + max_corner[u_axis]) * 0.5 { -1 } else { 1 };
+    let sign_v = if vertex[v_axis] < (min_corner[v_axis] + max_corner[v_axis]) * 0.5 { -1 } else { 1 };
+    let mut samples = [[0.0; 2]; 4];
+    let offsets = [
+        [0, 0],
+        [sign_u, 0],
+        [0, sign_v],
+        [sign_u, sign_v],
+    ];
+
+    for (index, offset) in offsets.iter().enumerate() {
+        let mut position = base;
+        position[u_axis] += offset[0];
+        position[v_axis] += offset[1];
+        samples[index] = lighting.sample(WorldBlockPosition::new(position[0], position[1], position[2]));
+    }
+
+    [
+        samples.iter().map(|sample| sample[0]).sum::<f32>() * 0.25,
+        samples.iter().map(|sample| sample[1]).sum::<f32>() * 0.25,
+    ]
+}
+
 /// Greedy mesher for transparent water geometry.
 pub struct WaterMesher;
 
 impl WaterMesher {
     pub fn build(chunk: &Chunk, chunks: &ChunkManager) -> ChunkMeshData {
-        ChunkMesher::build_for_render_type(chunk, chunks, BlockRenderType::Transparent)
+        let lighting = LightMap::build(chunks);
+        Self::build_with_lighting(chunk, chunks, &lighting)
+    }
+
+    pub fn build_with_lighting(chunk: &Chunk, chunks: &ChunkManager, lighting: &LightMap) -> ChunkMeshData {
+        ChunkMesher::build_for_render_type(chunk, chunks, BlockRenderType::Transparent, lighting)
     }
 }
 
