@@ -855,7 +855,7 @@ mod tests {
         let mut affected = HashSet::new();
         let position = ChunkPosition::new(2, 3, -1);
 
-        add_chunk_and_neighbors(&mut affected, position);
+        add_chunk_and_neighbors(&mut affected, position, &ChunkManager::new());
 
         assert_eq!(affected.len(), 7);
         assert!(affected.contains(&position));
