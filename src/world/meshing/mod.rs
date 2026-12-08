@@ -344,6 +344,15 @@ fn vertex_ambient_occlusion(
     let sign_v = if (vertex[v_axis] - min_corner[v_axis])
         < (max_corner[v_axis] - min_corner[v_axis]) * 0.5 { -1 } else { 1 };
 
+    // At a maximum corner, floor(vertex) points into the block beyond the
+    // rectangle. Move back one cell to select the solid block under this face.
+    if sign_u > 0 {
+        base[u_axis] -= 1;
+    }
+    if sign_v > 0 {
+        base[v_axis] -= 1;
+    }
+
     let mut side_u = base;
     side_u[u_axis] += sign_u;
     let mut side_v = base;
