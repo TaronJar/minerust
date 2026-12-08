@@ -33,7 +33,8 @@ pub fn build_chunk_mesh(data: ChunkMeshData) -> Mesh {
             };
             uvs.push(uv);
             let ao = data.face_ao[face_index][corner_index];
-            colors.push(face_vertex_color(*block, normal, position[1], max_y, ao));
+            let sky_light = data.face_light[face_index][corner_index][1];
+            colors.push(face_vertex_color(*block, normal, position[1], max_y, ao, sky_light));
         }
     }
 
@@ -54,6 +55,7 @@ fn face_vertex_color(
     vertex_y: f32,
     face_max_y: f32,
     ambient_occlusion: f32,
+    sky_light: f32,
 ) -> [f32; 4] {
     let mut color = match block {
         BlockId::Grass if normal[1] > 0.5 => [0.34, 0.72, 0.24, 1.0],
@@ -88,9 +90,10 @@ fn face_vertex_color(
     let shade_linear = shade_gamma.powf(2.2);
 
     let ao_linear = ambient_occlusion.powf(2.2);
-    color[0] *= shade_linear * ao_linear;
-    color[1] *= shade_linear * ao_linear;
-    color[2] *= shade_linear * ao_linear;
+    let sky_factor = 0.12 + sky_light.clamp(0.0, 1.0) * 0.88;
+    color[0] *= shade_linear * ao_linear * sky_factor;
+    color[1] *= shade_linear * ao_linear * sky_factor;
+    color[2] *= shade_linear * ao_linear * sky_factor;
     color
 }
 
@@ -143,7 +146,7 @@ mod tests {
 
     #[test]
     fn directional_shade_matches_horizon_overworld_reference() {
-        let top = face_vertex_color(BlockId::Stone, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0);
+        let top = face_vertex_color(BlockId::Stone, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0, 1.0);
         let north_south = face_vertex_color(BlockId::Stone, [0.0, 0.0, 1.0], 1.0, 1.0, 1.0);
         let east_west = face_vertex_color(BlockId::Stone, [1.0, 0.0, 0.0], 1.0, 1.0, 1.0);
         let bottom = face_vertex_color(BlockId::Stone, [0.0, -1.0, 0.0], 1.0, 1.0, 1.0);
