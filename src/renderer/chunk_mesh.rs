@@ -146,10 +146,10 @@ mod tests {
 
     #[test]
     fn directional_shade_matches_horizon_overworld_reference() {
-        let top = face_vertex_color(BlockId::Stone, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0, 1.0);
-        let north_south = face_vertex_color(BlockId::Stone, [0.0, 0.0, 1.0], 1.0, 1.0, 1.0);
-        let east_west = face_vertex_color(BlockId::Stone, [1.0, 0.0, 0.0], 1.0, 1.0, 1.0);
-        let bottom = face_vertex_color(BlockId::Stone, [0.0, -1.0, 0.0], 1.0, 1.0, 1.0);
+        let top = face_vertex_color(BlockId::Stone, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0, 1.0, 1.0);
+        let north_south = face_vertex_color(BlockId::Stone, [0.0, 0.0, 1.0], 1.0, 1.0, 1.0, 1.0);
+        let east_west = face_vertex_color(BlockId::Stone, [1.0, 0.0, 0.0], 1.0, 1.0, 1.0, 1.0);
+        let bottom = face_vertex_color(BlockId::Stone, [0.0, -1.0, 0.0], 1.0, 1.0, 1.0, 1.0);
 
         assert!((top[0] - 0.66).abs() < 0.001);
         assert!((north_south[0] - 0.66 * 0.8_f32.powf(2.2)).abs() < 0.001);
@@ -159,9 +159,9 @@ mod tests {
 
     #[test]
     fn block_colors_are_opaque_and_distinguish_terrain_types() {
-        let grass = face_vertex_color(BlockId::Grass, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0);
-        let dirt = face_vertex_color(BlockId::Dirt, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0);
-        let stone = face_vertex_color(BlockId::Stone, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0);
+        let grass = face_vertex_color(BlockId::Grass, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0, 1.0);
+        let dirt = face_vertex_color(BlockId::Dirt, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0, 1.0);
+        let stone = face_vertex_color(BlockId::Stone, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0, 1.0);
 
         assert_eq!(grass[3], 1.0);
         assert_eq!(dirt[3], 1.0);
