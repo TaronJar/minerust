@@ -87,7 +87,7 @@ struct PendingChunkTasks {
 
 #[derive(Resource, Default)]
 struct PendingChunkMeshTasks {
-    active: Vec<(ChunkPosition, [bool; 7], Task<(ChunkMeshData, ChunkMeshData)>)>,
+    active: Vec<(ChunkPosition, u64, Task<(ChunkMeshData, ChunkMeshData)>)>,
     queued: Vec<(ChunkPosition, [bool; 7])>,
 }
 
@@ -358,7 +358,7 @@ fn update_chunk_streaming(
                 commands.entity(entity).despawn();
             }
         }
-        add_chunk_and_neighbors(&mut affected, position);
+        add_chunk_and_neighbors(&mut affected, position, &chunks);
     }
 
     for position in to_load {
@@ -482,31 +482,28 @@ fn queue_mesh_request(
     }
 }
 
-/// A result is valid only while the same seven-chunk neighborhood is still loaded.
-fn neighborhood_signature(chunks: &ChunkManager, position: ChunkPosition) -> [bool; 7] {
-    [
-        chunks.get_chunk(position).is_some(),
-        chunks
-            .get_chunk(ChunkPosition::new(position.x - 1, position.y, position.z))
-            .is_some(),
-        chunks
-            .get_chunk(ChunkPosition::new(position.x + 1, position.y, position.z))
-            .is_some(),
-        chunks
-            .get_chunk(ChunkPosition::new(position.x, position.y - 1, position.z))
-            .is_some(),
-        chunks
-            .get_chunk(ChunkPosition::new(position.x, position.y + 1, position.z))
-            .is_some(),
-        chunks
-            .get_chunk(ChunkPosition::new(position.x, position.y, position.z - 1))
-            .is_some(),
-        chunks
-            .get_chunk(ChunkPosition::new(position.x, position.y, position.z + 1))
-            .is_some(),
-    ]
-}
+/// Hashes every loaded chunk in the 3x3 horizontal columns at all heights.
+fn neighborhood_signature(chunks: &ChunkManager, position: ChunkPosition) -> u64 {
+    let mut neighbors: Vec<_> = chunks
+        .chunk_positions()
+        .filter(|neighbor| {
+            (neighbor.x as i64 - position.x as i64).abs() <= 1
+                && (neighbor.z as i64 - position.z as i64).abs() <= 1
+        })
+        .collect();
+    neighbors.sort_by_key(|neighbor| (neighbor.x, neighbor.y, neighbor.z));
 
+    let mut hash = 0xcbf29ce484222325_u64;
+    for neighbor in neighbors {
+        for coordinate in [neighbor.x, neighbor.y, neighbor.z] {
+            for byte in coordinate.to_le_bytes() {
+                hash ^= byte as u64;
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+        }
+    }
+    hash
+}
 /// Installs completed meshes, discards stale requests, and fills the bounded worker queue.
 fn collect_generated_meshes(
     mut commands: Commands,
@@ -746,6 +743,7 @@ fn desired_chunk_positions(
 fn add_chunk_and_neighbors(
     affected: &mut HashSet<ChunkPosition>,
     position: ChunkPosition,
+    chunks: &ChunkManager,
 ) {
     affected.insert(position);
     affected.insert(ChunkPosition::new(position.x - 1, position.y, position.z));
@@ -754,6 +752,15 @@ fn add_chunk_and_neighbors(
     affected.insert(ChunkPosition::new(position.x, position.y + 1, position.z));
     affected.insert(ChunkPosition::new(position.x, position.y, position.z - 1));
     affected.insert(ChunkPosition::new(position.x, position.y, position.z + 1));
+
+    // Skylight can change throughout every loaded height in nearby columns.
+    for neighbor in chunks.chunk_positions() {
+        let dx = (neighbor.x as i64 - position.x as i64).abs();
+        let dz = (neighbor.z as i64 - position.z as i64).abs();
+        if dx <= 1 && dz <= 1 {
+            affected.insert(neighbor);
+        }
+    }
 }
 
 fn chunk_world_position(position: ChunkPosition) -> Vec3 {
@@ -790,8 +797,8 @@ mod tests {
     #[test]
     fn mesh_queue_replaces_an_outdated_request_for_the_same_chunk() {
         let position = ChunkPosition::new(1, 2, 3);
-        let first = [true, false, false, false, false, false, false];
-        let second = [true, true, false, false, false, false, false];
+        let first = 10_u64;
+        let second = 20_u64;
         let mut queued = Vec::new();
 
         queue_mesh_request(&mut queued, position, first);
@@ -805,7 +812,7 @@ mod tests {
     fn mesh_queue_keeps_requests_for_different_chunks() {
         let first_position = ChunkPosition::new(0, 0, 0);
         let second_position = ChunkPosition::new(1, 0, 0);
-        let signature = [true, false, false, false, false, false, false];
+        let signature = 10_u64;
         let mut queued = Vec::new();
 
         queue_mesh_request(&mut queued, first_position, signature);
