@@ -72,14 +72,14 @@ fn face_vertex_color(
         BlockId::Air | BlockId::Water => [1.0, 1.0, 1.0, 1.0],
     };
 
+    // Keep face-to-face contrast subtle. Directional lighting supplies the
+    // main shape; vertex tint must not turn an unlit side into a black wall.
     let shade = if normal[1] > 0.5 {
         1.0
     } else if normal[1] < -0.5 {
-        0.72
-    } else if normal[0] > 0.5 || normal[2] > 0.5 {
-        0.88
+        0.90
     } else {
-        0.78
+        0.96
     };
     color[0] *= shade;
     color[1] *= shade;
