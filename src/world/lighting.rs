@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::world::{
     block::{get_definition, BlockRenderType},
-    chunk::{ChunkManager, ChunkPosition, WorldBlockPosition, CHUNK_SIZE},
+    chunk::{ChunkManager, WorldBlockPosition, CHUNK_SIZE},
 };
 
 /// Packed vanilla-style light levels: block light and sky light, each 0..=15.
