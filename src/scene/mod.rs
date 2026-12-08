@@ -88,7 +88,7 @@ struct PendingChunkTasks {
 #[derive(Resource, Default)]
 struct PendingChunkMeshTasks {
     active: Vec<(ChunkPosition, u64, Task<(ChunkMeshData, ChunkMeshData)>)>,
-    queued: Vec<(ChunkPosition, [bool; 7])>,
+    queued: Vec<(ChunkPosition, u64)>,
 }
 
 pub struct ScenePlugin;
@@ -416,7 +416,7 @@ fn collect_generated_chunks(
             continue;
         }
         chunks.insert_chunk(chunk);
-        add_chunk_and_neighbors(&mut affected, position);
+        add_chunk_and_neighbors(&mut affected, position, &chunks);
     }
 
     // Do not remove existing render entities here. Their replacement meshes
@@ -468,9 +468,9 @@ fn spawn_chunk_mesh_task(
 
 /// Adds or replaces a queued request, keeping at most one queued signature per chunk.
 fn queue_mesh_request(
-    queued: &mut Vec<(ChunkPosition, [bool; 7])>,
+    queued: &mut Vec<(ChunkPosition, u64)>,
     position: ChunkPosition,
-    signature: [bool; 7],
+    signature: u64,
 ) {
     if let Some((_, queued_signature)) = queued
         .iter_mut()
