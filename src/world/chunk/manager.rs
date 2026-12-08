@@ -47,23 +47,17 @@ impl ChunkManager {
         self.chunks.remove(&position)
     }
 
-    /// Creates a 3x3x3 chunk snapshot for background meshing and corner AO.
-    /// Chunk block storage is shared until a write requires copy-on-write.
+    /// Clones the loaded 3x3 horizontal chunk columns at every loaded height.
+    /// This supplies both AO neighbors and complete vertical skylight context.
+    /// Block storage remains shared until a write requires copy-on-write.
     pub fn clone_neighborhood(&self, position: ChunkPosition) -> Self {
         let mut snapshot = Self::new();
 
-        for dy in -1..=1 {
-            for dz in -1..=1 {
-                for dx in -1..=1 {
-                    let Some(x) = position.x.checked_add(dx) else { continue };
-                    let Some(y) = position.y.checked_add(dy) else { continue };
-                    let Some(z) = position.z.checked_add(dz) else { continue };
-                    let neighbor = ChunkPosition::new(x, y, z);
-
-                    if let Some(chunk) = self.chunks.get(&neighbor) {
-                        snapshot.chunks.insert(neighbor, chunk.clone());
-                    }
-                }
+        for (neighbor_position, chunk) in &self.chunks {
+            let dx = (neighbor_position.x as i64 - position.x as i64).abs();
+            let dz = (neighbor_position.z as i64 - position.z as i64).abs();
+            if dx <= 1 && dz <= 1 {
+                snapshot.chunks.insert(*neighbor_position, chunk.clone());
             }
         }
 
@@ -128,23 +122,25 @@ mod tests {
     }
 
     #[test]
-    fn cloned_neighborhood_contains_loaded_chunks_in_the_three_by_three_by_three_area() {
+    fn cloned_neighborhood_contains_loaded_chunks_in_three_by_three_columns_at_all_heights() {
         let mut manager = ChunkManager::new();
         let center = ChunkPosition::new(0, 0, 0);
         manager.create_chunk(center);
         manager.create_chunk(ChunkPosition::new(1, 0, 0));
         manager.create_chunk(ChunkPosition::new(0, 0, -1));
         manager.create_chunk(ChunkPosition::new(1, 1, 1));
+        manager.create_chunk(ChunkPosition::new(1, 8, 0));
         manager.create_chunk(ChunkPosition::new(2, 0, 0));
 
         let snapshot = manager.clone_neighborhood(center);
         let positions: std::collections::HashSet<_> = snapshot.chunk_positions().collect();
 
-        assert_eq!(positions.len(), 4);
+        assert_eq!(positions.len(), 5);
         assert!(positions.contains(&center));
         assert!(positions.contains(&ChunkPosition::new(1, 0, 0)));
         assert!(positions.contains(&ChunkPosition::new(0, 0, -1)));
         assert!(positions.contains(&ChunkPosition::new(1, 1, 1)));
+        assert!(positions.contains(&ChunkPosition::new(1, 8, 0)));
         assert!(!positions.contains(&ChunkPosition::new(2, 0, 0)));
     }
 
