@@ -12,6 +12,7 @@ use crate::{
     world::{
         chunk::{ChunkManager, ChunkPosition, CHUNK_SIZE},
         generation::{ChunkGenerator, TerrainGenerator, SEA_LEVEL},
+        lighting::LightMap,
         meshing::{ChunkMeshData, ChunkMesher, WaterMesher},
     },
 };
@@ -162,12 +163,13 @@ fn setup_scene(
         ..StandardMaterial::default()
     });
 
+    let initial_lighting = LightMap::build(&chunk_manager);
     for position in initial_positions {
         let Some(chunk) = chunk_manager.get_chunk(position) else {
             continue;
         };
         let world_position = chunk_world_position(position);
-        let opaque_mesh = ChunkMesher::build(chunk, &chunk_manager);
+        let opaque_mesh = ChunkMesher::build_with_lighting(chunk, &chunk_manager, &initial_lighting);
         if !opaque_mesh.is_empty() {
             commands.spawn((
                 Mesh3d(meshes.add(build_chunk_mesh(opaque_mesh))),
@@ -180,7 +182,7 @@ fn setup_scene(
             ));
         }
 
-        let water_mesh = WaterMesher::build(chunk, &chunk_manager);
+        let water_mesh = WaterMesher::build_with_lighting(chunk, &chunk_manager, &initial_lighting);
         if !water_mesh.is_empty() {
             let (water_mesh, animation) = build_water_render_mesh(water_mesh, position);
             commands.spawn((
@@ -597,9 +599,10 @@ fn collect_generated_meshes(
             let Some(chunk) = snapshot.get_chunk(position) else {
                 return (ChunkMeshData::default(), ChunkMeshData::default());
             };
+            let lighting = LightMap::build(&snapshot);
             (
-                ChunkMesher::build(chunk, &snapshot),
-                WaterMesher::build(chunk, &snapshot),
+                ChunkMesher::build_with_lighting(chunk, &snapshot, &lighting),
+                WaterMesher::build_with_lighting(chunk, &snapshot, &lighting),
             )
         });
         pending.active.push((position, signature, task));
