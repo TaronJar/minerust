@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::world::{
     block::{get_definition, BlockRenderType},
-    chunk::{ChunkManager, WorldBlockPosition, CHUNK_SIZE},
+    chunk::{ChunkManager, ChunkPosition, WorldBlockPosition, CHUNK_SIZE},
 };
 
 /// Packed vanilla-style light levels: block light and sky light, each 0..=15.
@@ -16,6 +16,7 @@ pub struct LightLevels {
 #[derive(Clone, Debug, Default)]
 pub struct LightMap {
     levels: HashMap<WorldBlockPosition, LightLevels>,
+    loaded_chunks: HashSet<ChunkPosition>,
 }
 
 impl LightMap {
@@ -37,7 +38,10 @@ impl LightMap {
                 .or_insert((position.y, position.y));
         }
 
-        let mut result = Self::default();
+        let mut result = Self {
+            levels: HashMap::new(),
+            loaded_chunks: positions.iter().copied().collect(),
+        };
         let mut queue = VecDeque::new();
 
         // Seed unobstructed vertical columns from the highest loaded section down.
@@ -136,6 +140,12 @@ impl LightMap {
 
     /// Returns block and sky light as normalized linear factors in 0..=1.
     pub fn sample(&self, position: WorldBlockPosition) -> [f32; 2] {
+        let (chunk_position, _) = position.to_chunk_and_local();
+        if !self.loaded_chunks.contains(&chunk_position) {
+            // Unloaded neighbors are treated as open sky, matching the mesher's
+            // treatment of missing chunks as air instead of creating black seams.
+            return [0.0, 1.0];
+        }
         let levels = self.levels.get(&position).copied().unwrap_or_default();
         [levels.block as f32 / 15.0, levels.sky as f32 / 15.0]
     }
