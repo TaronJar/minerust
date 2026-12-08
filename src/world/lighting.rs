@@ -56,6 +56,7 @@ impl LightMap {
                     let world_x = chunk_x * CHUNK_SIZE as i32 + local_x as i32;
                     let world_z = chunk_z * CHUNK_SIZE as i32 + local_z as i32;
                     let mut blocked = false;
+                    let mut direct_level = 15_u8;
 
                     for world_y in (bottom..=top).rev() {
                         let position = WorldBlockPosition::new(world_x, world_y, world_z);
@@ -63,14 +64,20 @@ impl LightMap {
                             continue;
                         };
 
-                        if get_definition(block).render_type == BlockRenderType::Opaque {
+                        let render_type = get_definition(block).render_type;
+                        if render_type == BlockRenderType::Opaque {
                             blocked = true;
                         } else if !blocked {
-                            result.levels.insert(
-                                position,
-                                LightLevels { block: 0, sky: 15 },
-                            );
-                            queue.push_back(position);
+                            if render_type == BlockRenderType::Transparent {
+                                direct_level = direct_level.saturating_sub(2);
+                            }
+                            if direct_level > 0 {
+                                result.levels.insert(
+                                    position,
+                                    LightLevels { block: 0, sky: direct_level },
+                                );
+                                queue.push_back(position);
+                            }
                         }
                     }
                 }
