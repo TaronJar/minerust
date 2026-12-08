@@ -490,7 +490,7 @@ mod tests {
         add_block(&mut chunks, position, LocalBlockPosition::new(1, 1, 0), BlockId::Stone);
 
         let ao = vertex_ambient_occlusion(
-            [2.0, 2.0, 2.0],
+            [1.0, 2.0, 1.0],
             [0.0, 1.0, 0.0],
             0,
             2,
