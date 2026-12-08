@@ -87,8 +87,6 @@ fn face_vertex_color(
     };
     let shade_linear = shade_gamma.powf(2.2);
 
-    color[0] *= shade_linear;
-    color[1] *= shade_linear;
     let ao_linear = ambient_occlusion.powf(2.2);
     color[0] *= shade_linear * ao_linear;
     color[1] *= shade_linear * ao_linear;
