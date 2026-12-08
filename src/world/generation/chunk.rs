@@ -163,43 +163,50 @@ mod tests {
 
     fn find_surface_in_chunk(
         generator: &ChunkGenerator,
-        chunk_position: ChunkPosition,
-    ) -> (Chunk, LocalBlockPosition, i64) {
-        let chunk = generator.generate_chunk(chunk_position);
-        let origin_x = i64::from(chunk_position.x) * CHUNK_SIZE as i64;
-        let origin_y = i64::from(chunk_position.y) * CHUNK_SIZE as i64;
-        let origin_z = i64::from(chunk_position.z) * CHUNK_SIZE as i64;
+        center: ChunkPosition,
+    ) -> (Chunk, LocalBlockPosition, i64, i64, i64) {
+        for chunk_z in (center.z - 8)..=(center.z + 8) {
+            for chunk_x in (center.x - 8)..=(center.x + 8) {
+                let origin_x = i64::from(chunk_x) * CHUNK_SIZE as i64;
+                let origin_z = i64::from(chunk_z) * CHUNK_SIZE as i64;
 
-        for z in 0..CHUNK_SIZE {
-            for x in 0..CHUNK_SIZE {
-                let surface = i64::from(generator.terrain.height_at(
-                    origin_x + x as i64,
-                    origin_z + z as i64,
-                ));
-                let local_y = surface - origin_y;
+                for z in 0..CHUNK_SIZE {
+                    for x in 0..CHUNK_SIZE {
+                        let world_x = origin_x + x as i64;
+                        let world_z = origin_z + z as i64;
+                        let surface = i64::from(generator.terrain.height_at(world_x, world_z));
+                        let local_y = surface.rem_euclid(CHUNK_SIZE as i64);
 
-                if ((DIRT_DEPTH + 1)..(CHUNK_SIZE as i64 - 1)).contains(&local_y) {
-                    return (
-                        chunk,
-                        LocalBlockPosition::new(x, local_y as usize, z),
-                        surface,
-                    );
+                        if ((DIRT_DEPTH + 1)..(CHUNK_SIZE as i64 - 1)).contains(&local_y) {
+                            let chunk_position = ChunkPosition::new(
+                                chunk_x,
+                                surface.div_euclid(CHUNK_SIZE as i64) as i32,
+                                chunk_z,
+                            );
+                            let chunk = generator.generate_chunk(chunk_position);
+                            return (
+                                chunk,
+                                LocalBlockPosition::new(x, local_y as usize, z),
+                                surface,
+                                world_x,
+                                world_z,
+                            );
+                        }
+                    }
                 }
             }
         }
 
-        panic!("test chunk should contain a surface with enough blocks below it");
+        panic!("test area should contain a surface with enough blocks below it");
     }
 
     #[test]
     fn generated_chunk_contains_grass_dirt_stone_and_air() {
         let generator = ChunkGenerator::new(1234);
-        let (chunk, surface, _) =
+        let (chunk, surface, _, world_x, world_z) =
             find_surface_in_chunk(&generator, ChunkPosition::new(0, 2, 0));
 
-        let surface_block = match generator.terrain.biome_at(
-            surface.x as i64, surface.z as i64
-        ) {
+        let surface_block = match generator.terrain.biome_at(world_x, world_z) {
             Biome::Desert => BlockId::Sand,
             Biome::Mountains => BlockId::Stone,
             Biome::Plains | Biome::Forest => BlockId::Grass,
@@ -269,8 +276,9 @@ mod tests {
 
         for chunk_z in -8..=8 {
             for chunk_x in -8..=8 {
-                let chunk = generator.generate_chunk(ChunkPosition::new(chunk_x, 2, chunk_z));
-                for y in 0..CHUNK_SIZE {
+                for chunk_y in 2..=9 {
+                    let chunk = generator.generate_chunk(ChunkPosition::new(chunk_x, chunk_y, chunk_z));
+                    for y in 0..CHUNK_SIZE {
                     for z in 0..CHUNK_SIZE {
                         for x in 0..CHUNK_SIZE {
                             match chunk.get_block(LocalBlockPosition::new(x, y, z)) {
@@ -308,32 +316,35 @@ mod tests {
     #[test]
     fn negative_chunk_positions_generate_valid_surface_blocks() {
         let generator = ChunkGenerator::new(42);
-        let position = ChunkPosition::new(-1, 2, -1);
-        let chunk = generator.generate_chunk(position);
-        let origin_x = i64::from(position.x) * CHUNK_SIZE as i64;
-        let origin_y = i64::from(position.y) * CHUNK_SIZE as i64;
-        let origin_z = i64::from(position.z) * CHUNK_SIZE as i64;
-
+        let chunk_x = -1;
+        let chunk_z = -1;
+        let origin_x = i64::from(chunk_x) * CHUNK_SIZE as i64;
+        let origin_z = i64::from(chunk_z) * CHUNK_SIZE as i64;
         let mut surface_blocks_found = 0;
 
-        for z in 0..CHUNK_SIZE {
-            for x in 0..CHUNK_SIZE {
-                let surface = i64::from(generator.terrain.height_at(
-                    origin_x + x as i64,
-                    origin_z + z as i64,
-                ));
-                let local_y = surface - origin_y;
+        for chunk_y in 0..=9 {
+            let position = ChunkPosition::new(chunk_x, chunk_y, chunk_z);
+            let chunk = generator.generate_chunk(position);
+            let origin_y = i64::from(chunk_y) * CHUNK_SIZE as i64;
 
-                if (0..CHUNK_SIZE as i64).contains(&local_y) {
-                    surface_blocks_found += 1;
-                    assert_eq!(
-                        chunk.get_block(LocalBlockPosition::new(x, local_y as usize, z)),
-                        Some(match generator.terrain.biome_at(origin_x + x as i64, origin_z + z as i64) {
-                            Biome::Desert => BlockId::Sand,
-                            Biome::Mountains => BlockId::Stone,
-                            Biome::Plains | Biome::Forest => BlockId::Grass,
-                        })
-                    );
+            for z in 0..CHUNK_SIZE {
+                for x in 0..CHUNK_SIZE {
+                    let world_x = origin_x + x as i64;
+                    let world_z = origin_z + z as i64;
+                    let surface = i64::from(generator.terrain.height_at(world_x, world_z));
+                    let local_y = surface - origin_y;
+
+                    if (0..CHUNK_SIZE as i64).contains(&local_y) {
+                        surface_blocks_found += 1;
+                        assert_eq!(
+                            chunk.get_block(LocalBlockPosition::new(x, local_y as usize, z)),
+                            Some(match generator.terrain.biome_at(world_x, world_z) {
+                                Biome::Desert => BlockId::Sand,
+                                Biome::Mountains => BlockId::Stone,
+                                Biome::Plains | Biome::Forest => BlockId::Grass,
+                            })
+                        );
+                    }
                 }
             }
         }
