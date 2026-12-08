@@ -14,19 +14,26 @@ pub fn build_chunk_mesh(data: ChunkMeshData) -> Mesh {
     let mut uvs = Vec::with_capacity(data.positions.len());
     let mut colors = Vec::with_capacity(data.positions.len());
 
-    for index in 0..data.positions.len() {
-        let uv = match index % 4 {
-            0 => [0.0, 0.0],
-            1 => [0.0, 1.0],
-            2 => [1.0, 1.0],
-            _ => [1.0, 0.0],
-        };
-        uvs.push(uv);
-    }
+    for (face_index, block) in data.face_block_ids.iter().enumerate() {
+        let start = face_index * 4;
+        let normal = data.normals[start];
+        let face_positions = &data.positions[start..start + 4];
+        let max_y = face_positions
+            .iter()
+            .map(|position| position[1])
+            .fold(f32::NEG_INFINITY, f32::max);
 
-    for block in &data.face_block_ids {
-        let color = block_color(*block);
-        colors.extend_from_slice(&[color; 4]);
+        for position in face_positions {
+            let uv = if normal[1].abs() > 0.5 {
+                [position[0], position[2]]
+            } else if normal[0].abs() > 0.5 {
+                [position[2], position[1]]
+            } else {
+                [position[0], position[1]]
+            };
+            uvs.push(uv);
+            colors.push(face_vertex_color(*block, normal, position[1], max_y));
+        }
     }
 
     Mesh::new(
@@ -40,16 +47,87 @@ pub fn build_chunk_mesh(data: ChunkMeshData) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
-fn block_color(block: BlockId) -> [f32; 4] {
-    match block {
-        BlockId::Grass => [0.30, 0.68, 0.22, 1.0],
-        BlockId::Dirt => [0.48, 0.30, 0.16, 1.0],
-        BlockId::Stone => [0.52, 0.54, 0.56, 1.0],
-        BlockId::Sand => [0.82, 0.75, 0.48, 1.0],
-        BlockId::OakLog => [0.38, 0.22, 0.10, 1.0],
-        BlockId::OakLeaves => [0.16, 0.48, 0.12, 1.0],
+fn face_vertex_color(
+    block: BlockId,
+    normal: [f32; 3],
+    vertex_y: f32,
+    face_max_y: f32,
+) -> [f32; 4] {
+    let mut color = match block {
+        BlockId::Grass if normal[1] > 0.5 => [0.34, 0.72, 0.24, 1.0],
+        BlockId::Grass if normal[1] < -0.5 => [0.43, 0.29, 0.17, 1.0],
+        BlockId::Grass => {
+            if face_max_y - vertex_y < 0.001 {
+                [0.34, 0.66, 0.22, 1.0]
+            } else {
+                [0.47, 0.31, 0.18, 1.0]
+            }
+        }
+        BlockId::Dirt => [0.52, 0.34, 0.21, 1.0],
+        BlockId::Stone => [0.66, 0.67, 0.68, 1.0],
+        BlockId::Sand => [0.88, 0.79, 0.53, 1.0],
+        BlockId::OakLog if normal[1].abs() > 0.5 => [0.72, 0.49, 0.25, 1.0],
+        BlockId::OakLog => [0.48, 0.29, 0.14, 1.0],
+        BlockId::OakLeaves => [0.30, 0.60, 0.19, 1.0],
         BlockId::Air | BlockId::Water => [1.0, 1.0, 1.0, 1.0],
+    };
+
+    let shade = if normal[1] > 0.5 {
+        1.0
+    } else if normal[1] < -0.5 {
+        0.72
+    } else if normal[0] > 0.5 || normal[2] > 0.5 {
+        0.88
+    } else {
+        0.78
+    };
+    color[0] *= shade;
+    color[1] *= shade;
+    color[2] *= shade;
+    color
+}
+
+/// Builds a seamless pixel-grain texture that repeats once per block face.
+pub fn create_terrain_texture() -> bevy::prelude::Image {
+    use bevy::{
+        asset::RenderAssetUsages,
+        image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
+        render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    };
+
+    const SIZE: usize = 16;
+    let mut pixels = Vec::with_capacity(SIZE * SIZE * 4);
+
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let hash = (x as u32)
+                .wrapping_mul(0x45d9f3b)
+                .wrapping_add((y as u32).wrapping_mul(0x119de1f3))
+                .wrapping_add(((x * y + 17) as u32).wrapping_mul(0x3449));
+            let noise = ((hash ^ (hash >> 13)).wrapping_mul(0x5bd1e995) >> 24) as i32;
+            let cluster = if (x / 4 + y / 4) % 2 == 0 { 5 } else { -3 };
+            let value = (226 + (noise % 25) - 12 + cluster).clamp(190, 255) as u8;
+            pixels.extend_from_slice(&[value, value, value, 255]);
+        }
     }
+
+    let mut image = bevy::prelude::Image::new_fill(
+        Extent3d {
+            width: SIZE as u32,
+            height: SIZE as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &pixels,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::nearest()
+    });
+    image
 }
 
 #[cfg(test)]
@@ -58,9 +136,9 @@ mod tests {
 
     #[test]
     fn block_colors_are_opaque_and_distinguish_terrain_types() {
-        let grass = block_color(BlockId::Grass);
-        let dirt = block_color(BlockId::Dirt);
-        let stone = block_color(BlockId::Stone);
+        let grass = face_vertex_color(BlockId::Grass, [0.0, 1.0, 0.0], 1.0, 1.0);
+        let dirt = face_vertex_color(BlockId::Dirt, [0.0, 1.0, 0.0], 1.0, 1.0);
+        let stone = face_vertex_color(BlockId::Stone, [0.0, 1.0, 0.0], 1.0, 1.0);
 
         assert_eq!(grass[3], 1.0);
         assert_eq!(dirt[3], 1.0);
