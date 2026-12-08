@@ -11,6 +11,8 @@ pub struct ChunkMeshData {
     pub normals: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
     pub face_block_ids: Vec<BlockId>,
+    /// Per-corner ambient occlusion in Horizon's gamma-space 0..1 convention.
+    pub face_ao: Vec<[f32; 4]>,
 }
 
 impl ChunkMeshData {
@@ -89,6 +91,8 @@ impl ChunkMesher {
                         slice,
                         positive,
                         target_render_type == BlockRenderType::Transparent,
+                        chunk.position(),
+                        chunks,
                     );
                 }
             }
@@ -106,6 +110,8 @@ impl ChunkMesher {
         slice: usize,
         positive: bool,
         subdivide_top_faces: bool,
+        chunk_position: crate::world::chunk::ChunkPosition,
+        chunks: &ChunkManager,
     ) {
         let size = CHUNK_SIZE;
 
@@ -122,6 +128,7 @@ impl ChunkMesher {
                     mask[index] = None;
                     Self::append_rectangle(
                         mesh, block, axis, u_axis, v_axis, slice, u, v, 1, 1, positive,
+                        chunk_position, chunks, !subdivide_top_faces,
                     );
                     u += 1;
                     continue;
@@ -150,6 +157,7 @@ impl ChunkMesher {
 
                 Self::append_rectangle(
                     mesh, block, axis, u_axis, v_axis, slice, u, v, width, height, positive,
+                    chunk_position, chunks, !subdivide_top_faces,
                 );
                 u += width;
             }
@@ -169,6 +177,9 @@ impl ChunkMesher {
         width: usize,
         height: usize,
         positive: bool,
+        chunk_position: crate::world::chunk::ChunkPosition,
+        chunks: &ChunkManager,
+        apply_ao: bool,
     ) {
         let mut p00 = [0.0f32; 3];
         p00[axis] = (slice + usize::from(positive)) as f32;
@@ -205,6 +216,24 @@ impl ChunkMesher {
             base + 3,
         ]);
         mesh.face_block_ids.push(block);
+
+        let ao = if apply_ao {
+            corners.map(|corner| {
+                vertex_ambient_occlusion(
+                    corner,
+                    normal,
+                    u_axis,
+                    v_axis,
+                    p00,
+                    p11,
+                    chunk_position,
+                    chunks,
+                )
+            })
+        } else {
+            [1.0; 4]
+        };
+        mesh.face_ao.push(ao);
     }
 
     fn neighbor_occludes(
@@ -284,6 +313,60 @@ impl ChunkMesher {
     }
 }
 
+
+
+/// Samples the two side blocks and the diagonal block around a face corner.
+/// The result follows Horizon's gamma-space AO convention; the renderer
+/// decodes it to linear light before applying it.
+fn vertex_ambient_occlusion(
+    vertex: [f32; 3],
+    normal: [f32; 3],
+    u_axis: usize,
+    v_axis: usize,
+    min_corner: [f32; 3],
+    max_corner: [f32; 3],
+    chunk_position: crate::world::chunk::ChunkPosition,
+    chunks: &ChunkManager,
+) -> f32 {
+    let world_origin = [
+        chunk_position.x * CHUNK_SIZE as i32,
+        chunk_position.y * CHUNK_SIZE as i32,
+        chunk_position.z * CHUNK_SIZE as i32,
+    ];
+    let mut base = [0_i32; 3];
+    for axis in 0..3 {
+        base[axis] = world_origin[axis]
+            + (vertex[axis] - normal[axis] * 0.01).floor() as i32;
+    }
+
+    let sign_u = if (vertex[u_axis] - min_corner[u_axis])
+        < (max_corner[u_axis] - min_corner[u_axis]) * 0.5 { -1 } else { 1 };
+    let sign_v = if (vertex[v_axis] - min_corner[v_axis])
+        < (max_corner[v_axis] - min_corner[v_axis]) * 0.5 { -1 } else { 1 };
+
+    let mut side_u = base;
+    side_u[u_axis] += sign_u;
+    let mut side_v = base;
+    side_v[v_axis] += sign_v;
+    let mut corner = side_u;
+    corner[v_axis] += sign_v;
+
+    let occupied = |p: [i32; 3]| {
+        chunks.get_block(crate::world::chunk::WorldBlockPosition::new(p[0], p[1], p[2]))
+            .is_some_and(|block| get_definition(block).render_type == BlockRenderType::Opaque)
+    };
+
+    let side_u = occupied(side_u);
+    let side_v = occupied(side_v);
+    let corner = occupied(corner);
+
+    let ao = if side_u && side_v {
+        0.55
+    } else {
+        1.0 - 0.15 * (side_u as u8 as f32 + side_v as u8 as f32 + corner as u8 as f32)
+    };
+    ao
+}
 
 /// Greedy mesher for transparent water geometry.
 pub struct WaterMesher;
