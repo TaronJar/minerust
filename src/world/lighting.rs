@@ -164,23 +164,30 @@ mod tests {
     #[test]
     fn opaque_ceiling_blocks_direct_skylight_but_light_spreads_sideways() {
         let mut chunks = ChunkManager::new();
-        set_block(&mut chunks, WorldBlockPosition::new(1, 2, 1), BlockId::Stone);
+        for x in 1..CHUNK_SIZE {
+            set_block(&mut chunks, WorldBlockPosition::new(x as i32, 2, 1), BlockId::Stone);
+        }
+        set_block(&mut chunks, WorldBlockPosition::new(0, 1, 1), BlockId::Air);
         set_block(&mut chunks, WorldBlockPosition::new(1, 1, 1), BlockId::Air);
         set_block(&mut chunks, WorldBlockPosition::new(2, 1, 1), BlockId::Air);
 
         let light = LightMap::build(&chunks);
-        assert_eq!(light.level(WorldBlockPosition::new(1, 1, 1)).sky, 0);
-        assert_eq!(light.level(WorldBlockPosition::new(2, 1, 1)).sky, 14);
+        assert_eq!(light.level(WorldBlockPosition::new(1, 1, 1)).sky, 14);
+        assert_eq!(light.level(WorldBlockPosition::new(2, 1, 1)).sky, 13);
     }
 
     #[test]
     fn water_reduces_propagated_skylight_by_two() {
         let mut chunks = ChunkManager::new();
-        set_block(&mut chunks, WorldBlockPosition::new(1, 2, 1), BlockId::Stone);
+        for x in 1..CHUNK_SIZE {
+            set_block(&mut chunks, WorldBlockPosition::new(x as i32, 2, 1), BlockId::Stone);
+        }
+        set_block(&mut chunks, WorldBlockPosition::new(0, 1, 1), BlockId::Air);
         set_block(&mut chunks, WorldBlockPosition::new(1, 1, 1), BlockId::Water);
         set_block(&mut chunks, WorldBlockPosition::new(2, 1, 1), BlockId::Air);
 
         let light = LightMap::build(&chunks);
-        assert_eq!(light.level(WorldBlockPosition::new(2, 1, 1)).sky, 13);
+        assert_eq!(light.level(WorldBlockPosition::new(1, 1, 1)).sky, 13);
+        assert_eq!(light.level(WorldBlockPosition::new(2, 1, 1)).sky, 12);
     }
 }
