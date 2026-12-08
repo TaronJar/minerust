@@ -72,6 +72,7 @@ struct DayNightCycle {
 #[derive(Resource)]
 struct ChunkStreamingState {
     center_x: i32,
+    center_y: i32,
     center_z: i32,
     desired: HashSet<ChunkPosition>,
 }
@@ -193,6 +194,7 @@ fn setup_scene(
     commands.insert_resource(chunk_manager);
     commands.insert_resource(ChunkStreamingState {
         center_x: 0,
+        center_y: 3,
         center_z: 0,
         desired: initial_desired,
     });
@@ -289,10 +291,15 @@ fn update_chunk_streaming(
 
     let center_x = (player_transform.translation.x.floor() as i32)
         .div_euclid(CHUNK_SIZE as i32);
+    let center_y = (player_transform.translation.y.floor() as i32)
+        .div_euclid(CHUNK_SIZE as i32);
     let center_z = (player_transform.translation.z.floor() as i32)
         .div_euclid(CHUNK_SIZE as i32);
 
-    if center_x == streaming_state.center_x && center_z == streaming_state.center_z {
+    if center_x == streaming_state.center_x
+        && center_y == streaming_state.center_y
+        && center_z == streaming_state.center_z
+    {
         return;
     }
 
@@ -303,6 +310,7 @@ fn update_chunk_streaming(
         settings.vertical_chunk_count,
     );
     streaming_state.center_x = center_x;
+    streaming_state.center_y = center_y;
     streaming_state.center_z = center_z;
     streaming_state.desired = desired.clone();
 
@@ -369,7 +377,12 @@ fn collect_generated_chunks(
     // Drop queued requests that are no longer inside the player's desired area.
     pending.queued.retain(|position| desired.contains(position));
     pending.queued.sort_by_key(|position| {
-        horizontal_chunk_distance_squared(*position, streaming_state.center_x, streaming_state.center_z)
+        chunk_distance_squared(
+            *position,
+            streaming_state.center_x,
+            streaming_state.center_y,
+            streaming_state.center_z,
+        )
     });
 
     let mut affected = HashSet::new();
@@ -528,9 +541,10 @@ fn collect_generated_meshes(
             && neighborhood_signature(&chunks, *position) == *signature
     });
     pending.queued.sort_by_key(|(position, _)| {
-        horizontal_chunk_distance_squared(
+        chunk_distance_squared(
             *position,
             streaming_state.center_x,
+            streaming_state.center_y,
             streaming_state.center_z,
         )
     });
@@ -673,10 +687,16 @@ fn animate_water_surfaces(
     }
 }
 
-fn horizontal_chunk_distance_squared(position: ChunkPosition, center_x: i32, center_z: i32) -> i64 {
+fn chunk_distance_squared(
+    position: ChunkPosition,
+    center_x: i32,
+    center_y: i32,
+    center_z: i32,
+) -> i64 {
     let dx = i64::from(position.x) - i64::from(center_x);
+    let dy = i64::from(position.y) - i64::from(center_y);
     let dz = i64::from(position.z) - i64::from(center_z);
-    dx * dx + dz * dz
+    dx * dx + dy * dy + dz * dz
 }
 
 fn desired_chunk_positions(
@@ -724,19 +744,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generation_queue_prioritizes_nearest_horizontal_chunks() {
+    fn generation_queue_prioritizes_nearest_three_dimensional_chunks() {
         let mut positions = vec![
-            ChunkPosition::new(2, 0, 0),
+            ChunkPosition::new(2, 3, 0),
             ChunkPosition::new(0, 4, 0),
-            ChunkPosition::new(-1, 0, 0),
-            ChunkPosition::new(0, 0, 1),
+            ChunkPosition::new(-1, 3, 0),
+            ChunkPosition::new(0, 3, 1),
+            ChunkPosition::new(0, 3, 0),
         ];
 
-        positions.sort_by_key(|position| horizontal_chunk_distance_squared(*position, 0, 0));
+        positions.sort_by_key(|position| chunk_distance_squared(*position, 0, 3, 0));
 
-        assert_eq!(positions[0], ChunkPosition::new(0, 4, 0));
-        assert_eq!(positions[1], ChunkPosition::new(-1, 0, 0));
-        assert_eq!(positions[2], ChunkPosition::new(0, 0, 1));
+        assert_eq!(positions[0], ChunkPosition::new(0, 3, 0));
+        assert_eq!(chunk_distance_squared(positions[1], 0, 3, 0), 1);
+        assert_eq!(chunk_distance_squared(positions[2], 0, 3, 0), 1);
+        assert_eq!(chunk_distance_squared(positions[3], 0, 3, 0), 1);
+        assert_eq!(chunk_distance_squared(positions[4], 0, 3, 0), 4);
     }
 
     #[test]
