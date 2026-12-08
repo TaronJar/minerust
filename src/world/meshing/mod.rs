@@ -14,7 +14,8 @@ pub struct ChunkMeshData {
     pub face_block_ids: Vec<BlockId>,
     /// Per-corner ambient occlusion in Horizon's gamma-space 0..1 convention.
     pub face_ao: Vec<[f32; 4]>,
-    /// Per-corner block and sky light levels, normalized to 0..=1.\n    pub face_light: Vec<[[f32; 2]; 4]>,
+    /// Per-corner block and sky light levels, normalized to 0..=1.
+    pub face_light: Vec<[[f32; 2]; 4]>,
 }
 
 impl ChunkMeshData {
