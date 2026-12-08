@@ -23,7 +23,7 @@ pub fn build_chunk_mesh(data: ChunkMeshData) -> Mesh {
             .map(|position| position[1])
             .fold(f32::NEG_INFINITY, f32::max);
 
-        for position in face_positions {
+        for (corner_index, position) in face_positions.iter().enumerate() {
             let uv = if normal[1].abs() > 0.5 {
                 [position[0], position[2]]
             } else if normal[0].abs() > 0.5 {
@@ -32,7 +32,7 @@ pub fn build_chunk_mesh(data: ChunkMeshData) -> Mesh {
                 [position[0], position[1]]
             };
             uvs.push(uv);
-            let ao = data.face_ao[face_index][start % 4 + (uvs.len() - start - 1) % 4];
+            let ao = data.face_ao[face_index][corner_index];
             colors.push(face_vertex_color(*block, normal, position[1], max_y, ao));
         }
     }
