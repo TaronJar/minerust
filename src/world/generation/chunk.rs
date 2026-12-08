@@ -279,12 +279,13 @@ mod tests {
                 for chunk_y in 2..=9 {
                     let chunk = generator.generate_chunk(ChunkPosition::new(chunk_x, chunk_y, chunk_z));
                     for y in 0..CHUNK_SIZE {
-                    for z in 0..CHUNK_SIZE {
-                        for x in 0..CHUNK_SIZE {
-                            match chunk.get_block(LocalBlockPosition::new(x, y, z)) {
-                                Some(BlockId::OakLog) => logs += 1,
-                                Some(BlockId::OakLeaves) => leaves += 1,
-                                _ => {}
+                        for z in 0..CHUNK_SIZE {
+                            for x in 0..CHUNK_SIZE {
+                                match chunk.get_block(LocalBlockPosition::new(x, y, z)) {
+                                    Some(BlockId::OakLog) => logs += 1,
+                                    Some(BlockId::OakLeaves) => leaves += 1,
+                                    _ => {}
+                                }
                             }
                         }
                     }
