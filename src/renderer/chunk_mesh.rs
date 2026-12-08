@@ -158,6 +158,29 @@ mod tests {
     }
 
     #[test]
+    fn skylight_darkens_faces_without_changing_alpha() {
+        let daylight = face_vertex_color(
+            BlockId::Stone,
+            [0.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+        );
+        let darkness = face_vertex_color(
+            BlockId::Stone,
+            [0.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            1.0,
+            0.0,
+        );
+
+        assert!(darkness[0] < daylight[0]);
+        assert_eq!(darkness[3], daylight[3]);
+    }
+
+    #[test]
     fn block_colors_are_opaque_and_distinguish_terrain_types() {
         let grass = face_vertex_color(BlockId::Grass, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0, 1.0);
         let dirt = face_vertex_color(BlockId::Dirt, [0.0, 1.0, 0.0], 1.0, 1.0, 1.0, 1.0);
