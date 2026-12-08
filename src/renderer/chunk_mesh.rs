@@ -76,7 +76,7 @@ fn face_vertex_color(
 
     // Horizon's Overworld directional shade, decoded from its gamma-space
     // reference values into linear light before multiplying the surface.
-    let shade_gamma = if normal[1] > 0.5 {
+    let shade_gamma: f32 = if normal[1] > 0.5 {
         1.0
     } else if normal[1] < -0.5 {
         0.5
